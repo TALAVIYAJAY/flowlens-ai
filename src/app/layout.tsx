@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "HarborChain AI — Safe Harbor for Pi Network Wallets & P2P Trust",
+  title: "FlowLens AI — 3-Tap AI Workflow Auditor & Automation Blueprints",
   description:
-    "AI-powered Pi blockchain explorer, lockup forecaster, scam-wallet detector, and P2P trust verification.",
+    "AI-powered workflow bottleneck auditor, safety gate classifier, and MCP-ready automation blueprint generator for Pi Network.",
 };
 
 export default function RootLayout({

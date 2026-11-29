@@ -9,6 +9,7 @@ __pycache__/
 .next/
 out/
 .vercel/
+tsconfig.tsbuildinfo
 
 # Environment variables
 .env

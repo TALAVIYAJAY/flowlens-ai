@@ -3,10 +3,10 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  Anchor,
+  Workflow,
   ShieldCheck,
-  Clock,
-  FileCheck2,
+  Sparkles,
+  FileJson2,
   Server,
   Database,
   CheckCircle2,
@@ -58,35 +58,34 @@ export default function HomePage() {
       <header className="flex items-center justify-between border-b border-slate-800/80 pb-4">
         <div className="flex items-center gap-2.5">
           <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-400">
-            <Anchor className="w-5 h-5" />
+            <Workflow className="w-5 h-5" />
           </div>
           <span className="font-semibold tracking-tight text-lg text-white">
-            HarborChain AI
+            FlowLens AI
           </span>
         </div>
         <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
-          Day 1 • Live Setup
+          MCP-First • Live Setup
         </span>
       </header>
 
       <section className="my-12 text-center space-y-6">
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-900 border border-slate-700/80 text-xs text-slate-300">
-          <ShieldCheck className="w-4 h-4 text-amber-400" />
-          <span>Built for Pi Next • Next.js + Python FastAPI on Vercel</span>
+          <Sparkles className="w-4 h-4 text-amber-400" />
+          <span>Built for Pi Next • Next.js + FastAPI + MCP on Vercel</span>
         </div>
 
         <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-white leading-tight">
           Welcome to{" "}
           <span className="bg-gradient-to-r from-amber-300 via-amber-400 to-orange-400 bg-clip-text text-transparent">
-            HarborChain AI
+            FlowLens AI
           </span>
         </h1>
 
         <p className="text-base sm:text-lg text-slate-300 max-w-2xl mx-auto leading-relaxed">
-          Your AI-powered safe harbor for the Pi Network blockchain. Soon you
-          will be able to audit any wallet for drainer &amp; scam risks, forecast
-          lockup unlocks &amp; gas requirements, and verify P2P trust before you
-          trade.
+          Turn messy daily routines into safe, ready-to-run automation
+          blueprints in 3 taps. Spot manual bottlenecks, enforce human-in-the-loop
+          safety gates, and export AI prompts, sheet schemas, and workflow JSON.
         </p>
 
         <div className="max-w-lg mx-auto rounded-2xl bg-slate-900/80 border border-slate-800 p-4 text-left space-y-2.5">
@@ -116,7 +115,7 @@ export default function HomePage() {
           <div className="flex items-center justify-between text-sm">
             <span className="flex items-center gap-2 text-slate-200">
               <Database className="w-4 h-4 text-violet-400" />
-              PostgreSQL (Vercel Free DB)
+              PostgreSQL (Neon Free DB)
             </span>
             {loading ? (
               <span className="text-slate-400 text-xs">Checking...</span>
@@ -127,43 +126,41 @@ export default function HomePage() {
             ) : health?.database.configured ? (
               <span className="text-rose-400 text-xs">Connection Error</span>
             ) : (
-              <span className="text-slate-400 text-xs">
-                Pending DB Link
-              </span>
+              <span className="text-slate-400 text-xs">Pending DB Link</span>
             )}
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 text-left">
           <div className="rounded-2xl bg-slate-900/60 border border-slate-800 p-5 space-y-2">
-            <ShieldCheck className="w-5 h-5 text-amber-400" />
-            <h2 className="font-semibold text-white">Scam &amp; Drainer Audit</h2>
+            <Workflow className="w-5 h-5 text-amber-400" />
+            <h2 className="font-semibold text-white">3-Tap Bottleneck Audit</h2>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Gemini AI analyzes live Horizon transactions to flag drainer hubs
-              and suspicious wallets.
+              Zero typing required on mobile—pick your role, painful tasks, and
+              daily volume to calculate hours saved.
             </p>
           </div>
           <div className="rounded-2xl bg-slate-900/60 border border-slate-800 p-5 space-y-2">
-            <Clock className="w-5 h-5 text-sky-400" />
-            <h2 className="font-semibold text-white">Lockup &amp; Gas Check</h2>
+            <ShieldCheck className="w-5 h-5 text-sky-400" />
+            <h2 className="font-semibold text-white">Safety Gate Classifier</h2>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Converts cryptic claimable balances into clear unlock dates and
-              0.01 Pi gas warnings.
+              Separates safe full-automation steps from high-risk actions that
+              always require human approval.
             </p>
           </div>
           <div className="rounded-2xl bg-slate-900/60 border border-slate-800 p-5 space-y-2">
-            <FileCheck2 className="w-5 h-5 text-emerald-400" />
-            <h2 className="font-semibold text-white">P2P Trust Passport</h2>
+            <FileJson2 className="w-5 h-5 text-emerald-400" />
+            <h2 className="font-semibold text-white">Blueprints &amp; MCP Tools</h2>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Shareable wallet trust scores and Pi-powered forensic reports for
-              safe trades.
+              Generates ready-to-use AI prompts, table schemas, and n8n-ready
+              JSON backed by typed MCP tools.
             </p>
           </div>
         </div>
       </section>
 
       <footer className="border-t border-slate-800/80 pt-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
-        <span>HarborChain AI • Pi Next Hackathon 2026</span>
+        <span>FlowLens AI • Pi Next Hackathon 2026</span>
         <Link href="/privacy" className="hover:text-slate-300 underline">
           Privacy Policy
         </Link>

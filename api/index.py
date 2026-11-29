@@ -2,7 +2,7 @@ import os
 from fastapi import FastAPI
 
 app = FastAPI(
-    title="HarborChain AI API",
+    title="FlowLens AI API",
     version="0.1.0",
     docs_url="/api/py/docs",
     openapi_url="/api/py/openapi.json",
@@ -36,7 +36,7 @@ def health_check() -> dict:
     db_status = check_database_status()
     return {
         "status": "ok",
-        "app": "HarborChain AI",
+        "app": "FlowLens AI",
         "backend": "FastAPI (Python)",
         "database": db_status,
     }

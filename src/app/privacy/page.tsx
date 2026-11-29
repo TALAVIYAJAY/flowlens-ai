@@ -7,19 +7,19 @@ export default function PrivacyPolicyPage() {
         href="/"
         className="text-sm text-amber-400 hover:underline inline-block"
       >
-        &larr; Back to HarborChain AI
+        &larr; Back to FlowLens AI
       </Link>
       <h1 className="text-3xl font-bold text-white">Privacy Policy</h1>
       <p className="text-sm leading-relaxed">
-        HarborChain AI analyzes publicly available blockchain data from the Pi
-        Network Horizon APIs. We never request, collect, or store your wallet
-        passphrase or private keys.
+        FlowLens AI analyzes workflow scenarios and task selections you submit
+        to generate automation blueprints, safety gates, and tracking schemas.
+        We do not store uploaded images, files, or sensitive financial
+        credentials.
       </p>
       <p className="text-sm leading-relaxed">
-        When you sign in via Pi Authentication or verify a transaction via Pi
-        Payments, only your public Pi username, unique Pi identifier, and audit
-        metadata are stored in our PostgreSQL database to provide watchlist,
-        scam-reporting, and trust-report features.
+        When you sign in via Pi Authentication or unlock Pro Blueprint Packs via
+        Pi Payments, only your public Pi username, unique Pi identifier, and
+        your saved blueprint records are stored in our PostgreSQL database.
       </p>
     </main>
   );
