@@ -1,6 +1,13 @@
 import os
 from fastapi import FastAPI
 
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:
+    pass
+
 app = FastAPI(
     title="FlowLens AI API",
     version="0.1.0",
