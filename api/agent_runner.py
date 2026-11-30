@@ -29,7 +29,7 @@ from mcp_server.tools import (
 )
 from mcp_server.schemas import BuildBlueprintInput
 
-MODEL_CANDIDATES = ("gemini-2.5-flash", "gemini-3.1-flash-lite")
+MODEL_CANDIDATES = ("gemini-3-flash-preview", "gemini-3.1-flash-lite")
 
 
 class StepEnhancement(BaseModel):
@@ -106,8 +106,8 @@ def _enrich_with_gemini(
                 "response_schema": GeminiAuditEnrichment,
                 "temperature": 0.3,
             }
-            if "2.5" in model_name:
-                config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+            if model_name == "gemini-3-flash-preview":
+                config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="MINIMAL")
 
             response = client.models.generate_content(
                 model=model_name,
@@ -360,8 +360,8 @@ def run_sandbox_extractor(sample_text: str, sheet_columns: list[str]) -> dict[st
                 "response_mime_type": "application/json",
                 "temperature": 0.1,
             }
-            if "2.5" in model_name:
-                config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+            if model_name == "gemini-3-flash-preview":
+                config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="MINIMAL")
 
             response = client.models.generate_content(
                 model=model_name,
