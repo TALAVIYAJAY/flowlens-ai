@@ -4,9 +4,11 @@ import { useState } from "react";
 import {
   CheckCircle2,
   Clock,
+  Coins,
   Copy,
   Download,
   FileJson2,
+  Globe,
   Play,
   ShieldAlert,
   ShieldCheck,
@@ -14,6 +16,7 @@ import {
   Table2,
   Terminal,
 } from "lucide-react";
+import { usePi } from "@/components/PiProvider";
 
 export type RiskLevel = "AUTO_FULL" | "AI_ASSIST_REVIEW" | "HUMAN_GATE";
 
@@ -47,6 +50,8 @@ export type AuditResponse = {
   ok: boolean;
   audit_id: number | null;
   db_saved: boolean;
+  is_pro_unlocked?: boolean;
+  is_public?: boolean;
   audit: {
     workflow_title: string;
     role: string;
@@ -100,12 +105,19 @@ const RISK_STYLE: Record<
 
 export default function AuditResults({ data }: { data: AuditResponse }) {
   const { audit, pro_pack, agent_trace } = data;
+  const { user, payForProPack } = usePi();
+
   const [activeTab, setActiveTab] = useState<"map" | "prompts" | "sandbox" | "export">("map");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sampleText, setSampleText] = useState(audit.sample_messy_input);
   const [extracting, setExtracting] = useState(false);
   const [extractedRow, setExtractedRow] = useState<Record<string, unknown> | null>(null);
   const [extractError, setExtractError] = useState<string | null>(null);
+
+  const [published, setPublished] = useState(Boolean(data.is_public));
+  const [publishing, setPublishing] = useState(false);
+  const [proUnlocked, setProUnlocked] = useState(Boolean(data.is_pro_unlocked));
+  const [piStatusMsg, setPiStatusMsg] = useState<string | null>(null);
 
   const copyText = async (id: string, text: string) => {
     await navigator.clipboard.writeText(text);
@@ -148,15 +160,61 @@ export default function AuditResults({ data }: { data: AuditResponse }) {
     }
   };
 
+  const handlePublish = async () => {
+    if (!data.audit_id) return;
+    setPublishing(true);
+    try {
+      const res = await fetch(`/api/py/audits/${data.audit_id}/publish`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_id: user?.id ?? null }),
+      });
+      if (res.ok) {
+        setPublished(true);
+      }
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handlePayPro = async () => {
+    if (!data.audit_id) return;
+    setPiStatusMsg(null);
+    await payForProPack(
+      data.audit_id,
+      () => setProUnlocked(true),
+      (msg) => setPiStatusMsg(msg)
+    );
+  };
+
   return (
-    <section className="space-y-6 animate-fadeIn">
+    <section className="space-y-6">
       {/* Top Scorecard */}
       <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/30 border border-slate-800 p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1 max-w-xl">
-            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-300">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-amber-300">
               <Sparkles className="w-3.5 h-3.5" />
               <span>AI Audit Complete {data.db_saved ? `• Saved #${data.audit_id}` : ""}</span>
+              {data.audit_id && (
+                <button
+                  type="button"
+                  disabled={published || publishing}
+                  onClick={handlePublish}
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] transition ${
+                    published
+                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                      : "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700"
+                  }`}
+                >
+                  <Globe className="w-3 h-3" />
+                  {published
+                    ? "Published to Library"
+                    : publishing
+                    ? "Publishing..."
+                    : "Publish to Library"}
+                </button>
+              )}
             </div>
             <h2 className="text-xl sm:text-2xl font-bold text-white">
               {audit.workflow_title}
@@ -192,30 +250,32 @@ export default function AuditResults({ data }: { data: AuditResponse }) {
         </div>
 
         {/* Agent Execution Trace Strip */}
-        <div className="pt-1">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1.5">
-            <Terminal className="w-3.5 h-3.5 text-sky-400" />
-            MCP Agent Pipeline Trace
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            {agent_trace.map((t) => (
-              <div
-                key={t.step}
-                className="rounded-lg bg-slate-950/70 border border-slate-800/90 px-3 py-2 text-[11px]"
-              >
-                <div className="flex items-center justify-between text-slate-300 font-medium">
-                  <span>
-                    {t.step}. {t.tool}
-                  </span>
-                  <span className="text-emerald-400">{t.duration_ms}ms</span>
+        {agent_trace.length > 0 && (
+          <div className="pt-1">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1.5">
+              <Terminal className="w-3.5 h-3.5 text-sky-400" />
+              MCP Agent Pipeline Trace
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              {agent_trace.map((t) => (
+                <div
+                  key={t.step}
+                  className="rounded-lg bg-slate-950/70 border border-slate-800/90 px-3 py-2 text-[11px]"
+                >
+                  <div className="flex items-center justify-between text-slate-300 font-medium">
+                    <span>
+                      {t.step}. {t.tool}
+                    </span>
+                    <span className="text-emerald-400">{t.duration_ms}ms</span>
+                  </div>
+                  <p className="text-slate-500 truncate mt-0.5" title={t.detail}>
+                    {t.detail}
+                  </p>
                 </div>
-                <p className="text-slate-500 truncate mt-0.5" title={t.detail}>
-                  {t.detail}
-                </p>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Output View Tabs */}
@@ -224,7 +284,7 @@ export default function AuditResults({ data }: { data: AuditResponse }) {
           { id: "map", label: `Safety Map (${audit.classified_steps.length})` },
           { id: "prompts", label: "Copy-Paste Prompts" },
           { id: "sandbox", label: "Sheet Schema & Live Test" },
-          { id: "export", label: "n8n JSON & SOP" },
+          { id: "export", label: "n8n JSON & SOP (Pro)" },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -414,9 +474,36 @@ export default function AuditResults({ data }: { data: AuditResponse }) {
         </div>
       )}
 
-      {/* Tab 4: Pro Blueprint Export (n8n JSON + Markdown SOP) */}
+      {/* Tab 4: Pro Blueprint Export (n8n JSON + Markdown SOP + Pi Payment) */}
       {activeTab === "export" && (
         <div className="space-y-4">
+          {!proUnlocked && (
+            <div className="rounded-2xl bg-amber-500/10 border border-amber-400/30 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="text-sm font-semibold text-amber-300 flex items-center gap-1.5">
+                  <Coins className="w-4 h-4" />
+                  Support &amp; Unlock Full Pro Export (0.05 Testnet Pi)
+                </div>
+                <p className="text-xs text-slate-300">
+                  Inside Pi Browser, verify a 0.05 Testnet Pi transaction to mark this blueprint Pro Unlocked in Neon DB.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handlePayPro}
+                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-xs"
+              >
+                Pay 0.05 Testnet Pi
+              </button>
+            </div>
+          )}
+
+          {piStatusMsg && (
+            <div className="rounded-xl bg-slate-900 border border-slate-700 px-4 py-2.5 text-xs text-amber-300">
+              {piStatusMsg}
+            </div>
+          )}
+
           <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-white">

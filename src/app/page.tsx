@@ -14,10 +14,12 @@ import {
   ShoppingBag,
   Sparkles,
   Store,
+  UserCheck,
   Workflow,
   Zap,
 } from "lucide-react";
 import AuditResults, { AuditResponse } from "@/components/AuditResults";
+import { usePi } from "@/components/PiProvider";
 
 type TaskDef = {
   id: string;
@@ -64,6 +66,8 @@ const VOLUME_OPTIONS = [
 ];
 
 export default function HomePage() {
+  const { user, connecting, error: piError, connectPi } = usePi();
+
   const [catalog, setCatalog] = useState<PresetsPayload | null>(null);
   const [role, setRole] = useState("whatsapp_seller");
   const [selectedTasks, setSelectedTasks] = useState<string[]>([
@@ -86,6 +90,35 @@ export default function HomePage() {
         if (data.ok) setCatalog(data);
       })
       .catch(() => {});
+
+    const params = new URLSearchParams(window.location.search);
+    const loadId = params.get("load_audit");
+    if (loadId) {
+      fetch(`/api/py/audits/${encodeURIComponent(loadId)}`)
+        .then((res) => res.json())
+        .then((json) => {
+          if (json.ok && json.record) {
+            const rec = json.record;
+            if (rec.input_payload) {
+              setRole(rec.input_payload.role || "whatsapp_seller");
+              setSelectedTasks(rec.input_payload.selected_tasks || []);
+              setVolumeTier(rec.input_payload.volume_tier || "medium_15_50");
+              setToolsUsed(rec.input_payload.tools_used || []);
+            }
+            setResult({
+              ok: true,
+              audit_id: rec.id,
+              db_saved: true,
+              is_pro_unlocked: rec.is_pro_unlocked,
+              is_public: rec.is_public,
+              audit: rec.audit_result,
+              pro_pack: rec.pro_pack,
+              agent_trace: [],
+            });
+          }
+        })
+        .catch(() => {});
+    }
   }, []);
 
   const currentRole = catalog?.roles?.[role];
@@ -167,7 +200,7 @@ export default function HomePage() {
 
   return (
     <main className="min-h-screen flex flex-col justify-between px-4 py-6 sm:px-6 lg:px-8 max-w-5xl mx-auto">
-      <header className="flex items-center justify-between border-b border-slate-800/80 pb-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
         <div className="flex items-center gap-2.5">
           <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-400">
             <Workflow className="w-5 h-5" />
@@ -182,14 +215,38 @@ export default function HomePage() {
           </div>
         </div>
 
-        <Link
-          href="/library"
-          className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80"
-        >
-          <Library className="w-3.5 h-3.5 text-amber-400" />
-          <span>Blueprints</span>
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/library"
+            className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80"
+          >
+            <Library className="w-3.5 h-3.5 text-amber-400" />
+            <span>Blueprints</span>
+          </Link>
+
+          <button
+            type="button"
+            disabled={connecting}
+            onClick={() => void connectPi()}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 transition"
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            <span>
+              {user
+                ? `@${user.username}`
+                : connecting
+                ? "Connecting..."
+                : "Connect Pi"}
+            </span>
+          </button>
+        </div>
       </header>
+
+      {piError && (
+        <div className="mt-3 rounded-xl bg-slate-900 border border-amber-500/30 px-3.5 py-2 text-xs text-amber-300">
+          {piError}
+        </div>
+      )}
 
       <div className="my-8 space-y-8 flex-1">
         {/* Hero Header */}

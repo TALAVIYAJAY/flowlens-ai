@@ -226,3 +226,147 @@ def get_audit_by_id(audit_id: int) -> dict[str, Any] | None:
         item["created_at"] = item["created_at"].isoformat()
     return item
 
+
+def upsert_pi_user(pi_uid: str, username: str) -> dict[str, Any]:
+    """Create or update a Pi Network user in the active schema."""
+    init_tables()
+    sql = f"""
+    INSERT INTO {DB_SCHEMA}.fl_users (pi_uid, username)
+    VALUES (%s, %s)
+    ON CONFLICT (pi_uid)
+    DO UPDATE SET username = EXCLUDED.username
+    RETURNING id, pi_uid, username, created_at;
+    """
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(sql, (pi_uid, username[:128]))
+            row = dict(cur.fetchone())
+    if row.get("created_at") is not None:
+        row["created_at"] = row["created_at"].isoformat()
+    return row
+
+
+def publish_audit_to_library(audit_id: int, user_id: int | None = None) -> dict[str, Any] | None:
+    """Mark an audit as publicly visible in the Community Blueprint Library."""
+    init_tables()
+    sql = f"""
+    UPDATE {DB_SCHEMA}.fl_workflow_audits
+    SET is_public = TRUE,
+        user_id = COALESCE(user_id, %s)
+    WHERE id = %s
+    RETURNING id, is_public, upvotes;
+    """
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(sql, (user_id, audit_id))
+            row = cur.fetchone()
+    return dict(row) if row else None
+
+
+def upvote_blueprint(audit_id: int, user_id: int | None = None) -> dict[str, Any]:
+    """Upvote a public blueprint, enforcing 1 vote per KYC'd user when authenticated."""
+    init_tables()
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            if user_id is not None:
+                cur.execute(
+                    f"""
+                    INSERT INTO {DB_SCHEMA}.fl_blueprint_votes (user_id, audit_id)
+                    VALUES (%s, %s)
+                    ON CONFLICT (user_id, audit_id) DO NOTHING
+                    RETURNING id;
+                    """,
+                    (user_id, audit_id),
+                )
+                inserted = cur.fetchone()
+                if not inserted:
+                    cur.execute(
+                        f"SELECT id, upvotes FROM {DB_SCHEMA}.fl_workflow_audits WHERE id = %s;",
+                        (audit_id,),
+                    )
+                    existing = cur.fetchone()
+                    return {
+                        "ok": False,
+                        "already_voted": True,
+                        "upvotes": existing["upvotes"] if existing else 0,
+                    }
+
+            cur.execute(
+                f"""
+                UPDATE {DB_SCHEMA}.fl_workflow_audits
+                SET upvotes = upvotes + 1
+                WHERE id = %s AND is_public = TRUE
+                RETURNING id, upvotes;
+                """,
+                (audit_id,),
+            )
+            updated = cur.fetchone()
+            if not updated:
+                return {"ok": False, "already_voted": False, "upvotes": 0}
+            return {"ok": True, "already_voted": False, "upvotes": updated["upvotes"]}
+
+
+def record_payment_status(
+    *,
+    payment_id: str,
+    status: str,
+    amount_pi: float = 0.05,
+    user_id: int | None = None,
+    audit_id: int | None = None,
+    txid: str | None = None,
+) -> dict[str, Any]:
+    """Upsert Pi payment lifecycle state and unlock Pro Pack on completion."""
+    init_tables()
+    sql = f"""
+    INSERT INTO {DB_SCHEMA}.fl_payments (payment_id, user_id, audit_id, amount_pi, txid, status)
+    VALUES (%s, %s, %s, %s, %s, %s)
+    ON CONFLICT (payment_id)
+    DO UPDATE SET
+        status = EXCLUDED.status,
+        txid = COALESCE(EXCLUDED.txid, {DB_SCHEMA}.fl_payments.txid),
+        user_id = COALESCE(EXCLUDED.user_id, {DB_SCHEMA}.fl_payments.user_id),
+        audit_id = COALESCE(EXCLUDED.audit_id, {DB_SCHEMA}.fl_payments.audit_id)
+    RETURNING id, payment_id, status, txid, audit_id;
+    """
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(sql, (payment_id, user_id, audit_id, amount_pi, txid, status))
+            row = dict(cur.fetchone())
+            if status == "completed" and row.get("audit_id"):
+                cur.execute(
+                    f"""
+                    UPDATE {DB_SCHEMA}.fl_workflow_audits
+                    SET is_pro_unlocked = TRUE
+                    WHERE id = %s;
+                    """,
+                    (row["audit_id"],),
+                )
+    return row
+
+
+def seed_public_blueprints_if_empty(generator_fn: Any) -> int:
+    """Seed initial public blueprints once so the Community Library is never blank."""
+    init_tables()
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT COUNT(*) FROM {DB_SCHEMA}.fl_workflow_audits WHERE is_public = TRUE;")
+            count = int(cur.fetchone()[0])
+            if count > 0:
+                return 0
+
+    inserted = 0
+    for item in generator_fn():
+        save_workflow_audit(
+            role=item["role"],
+            title=item["title"],
+            input_payload=item["input_payload"],
+            audit_result=item["audit_result"],
+            pro_pack=item["pro_pack"],
+            readiness_score=item["readiness_score"],
+            hours_saved_weekly=item["hours_saved_weekly"],
+            is_public=True,
+        )
+        inserted += 1
+    return inserted
+
+
