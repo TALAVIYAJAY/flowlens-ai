@@ -193,3 +193,36 @@ def query_public_blueprints(
             item["created_at"] = item["created_at"].isoformat()
         results.append(item)
     return results
+
+
+def get_audit_by_id(audit_id: int) -> dict[str, Any] | None:
+    """Fetch a single workflow audit by ID from the active schema."""
+    init_tables()
+    sql = f"""
+    SELECT
+        id,
+        role,
+        title,
+        input_payload,
+        audit_result,
+        pro_pack,
+        readiness_score,
+        hours_saved_weekly::float AS hours_saved_weekly,
+        is_pro_unlocked,
+        is_public,
+        upvotes,
+        created_at
+    FROM {DB_SCHEMA}.fl_workflow_audits
+    WHERE id = %s;
+    """
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(sql, (audit_id,))
+            row = cur.fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    if item.get("created_at") is not None:
+        item["created_at"] = item["created_at"].isoformat()
+    return item
+
