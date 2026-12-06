@@ -175,13 +175,22 @@ function HomePlannerInner() {
           publish: false,
         }),
       });
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        setErrorMsg(json?.message || json?.detail || "Could not build 3D city route.");
-        if (json?.recovery_hint) setRecoveryHint(json.recovery_hint);
+      const rawText = await res.text();
+      let json: Record<string, unknown> = {};
+      try {
+        json = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        setErrorMsg("The planner timed out on first request — click Explore City in 3D again (city data is cached).");
         return;
       }
-      setTrip(json as TripResult);
+      if (!res.ok || !json.ok) {
+        setErrorMsg(
+          String(json?.message || json?.detail || "Could not build 3D city route.")
+        );
+        if (json?.recovery_hint) setRecoveryHint(String(json.recovery_hint));
+        return;
+      }
+      setTrip(json as unknown as TripResult);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Network error during MCP planning.");
     } finally {

@@ -367,7 +367,7 @@ async def explore_destination_async(
     used_fallback = True
 
     if api_key and not skip_llm:
-        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=12000))
+        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=8000))
         tools = _get_gemini_tools()
         user_prompt = (
             "<user_trip_request>\n"

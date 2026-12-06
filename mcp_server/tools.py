@@ -269,11 +269,14 @@ BLOCKED_IMAGE_TERMS = (
 
 VERIFIED_SKETCHFAB_UIDS: dict[str, str] = {
     "taj mahal": "f5f69f1d7e764eecb2dafd948d6b9fde",
+    "eiffel tower": "8def3a38e528489b8aedbcff7307d065",
+    "louvre": "6130243bcfda400ebb4475358cd73a5d",
     "notre-dame": "10fd888a98c249bd926d60e60c8266d2",
     "notre dame": "10fd888a98c249bd926d60e60c8266d2",
     "burj khalifa": "844f0c072a8e449aaa88c2e977a139e2",
     "sensō-ji": "954b2ac9c2304d7f86b93f9a39bf7a59",
     "senso-ji": "954b2ac9c2304d7f86b93f9a39bf7a59",
+    "tokyo tower": "3d956fc7f6964b5ea685cab9e6f4797a",
 }
 
 OUTDOOR_KEYWORDS = (
