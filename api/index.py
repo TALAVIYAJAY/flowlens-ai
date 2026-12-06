@@ -1,5 +1,12 @@
+from __future__ import annotations
+
+import json
 import os
-from fastapi import FastAPI, HTTPException
+import secrets
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 try:
@@ -9,18 +16,19 @@ try:
 except ImportError:
     pass
 
-from api.agent_runner import run_sandbox_extractor, run_workflow_audit
+from api.agent_runner import build_seed_trips, explore_destination_async
 from api.db import (
     DB_SCHEMA,
-    get_audit_by_id,
+    create_booking_record,
     get_conn,
     get_database_url,
+    get_trip_by_id,
     init_tables,
-    publish_audit_to_library,
+    publish_trip_to_library,
     record_payment_status,
-    seed_public_blueprints_if_empty,
+    seed_public_trips_if_empty,
     upsert_pi_user,
-    upvote_blueprint,
+    upvote_trip,
 )
 from api.pi_client import (
     approve_pi_payment,
@@ -28,26 +36,41 @@ from api.pi_client import (
     get_pi_api_key,
     verify_pi_access_token,
 )
-from mcp_server.schemas import DecomposeInput, RoleType, SearchBlueprintsInput, VolumeTier
-from mcp_server.server import mcp
 from mcp_server.tools import (
-    PRESET_SCENARIOS,
-    ROLE_CATALOG,
-    TOOL_OPTIONS,
-    search_community_blueprints_tool,
+    INTEREST_OPTIONS,
+    MCP_TOOL_REGISTRY,
+    SHOWCASE_CITIES,
+    fetch_real_places_async,
+    geocode_destination_async,
+    get_live_weather_async,
+    search_community_trips_tool,
+    validate_route_flow_tool,
 )
 
 app = FastAPI(
-    title="FlowLens AI API",
-    version="1.0.0",
+    title="FlowLens AI — 3D Travel Lens & MCP API",
+    version="2.0.0",
     docs_url="/api/py/docs",
     openapi_url="/api/py/openapi.json",
 )
 
 
-class SandboxExtractRequest(BaseModel):
-    sample_text: str = Field(min_length=1, max_length=1500)
-    sheet_columns: list[str] = Field(min_length=1, max_length=20)
+class ExploreRequest(BaseModel):
+    destination: str = Field(min_length=2, max_length=80)
+    days: int = Field(default=2, ge=1, le=5)
+    interests: list[str] = Field(default_factory=lambda: ["Culture & Landmarks", "Food & Cafes"], max_length=6)
+    pace: str = Field(default="balanced", max_length=24)
+    user_id: int | None = None
+    publish: bool = False
+    skip_llm: bool = False
+
+
+class BookingPreviewRequest(BaseModel):
+    trip_id: int | None = None
+    user_id: int | None = None
+    experience_title: str = Field(min_length=2, max_length=160)
+    city: str = Field(min_length=2, max_length=80)
+    amount_pi: float = Field(default=0.05, gt=0)
 
 
 class PiAuthRequest(BaseModel):
@@ -76,242 +99,340 @@ class PaymentCompleteRequest(BaseModel):
     user_id: int | None = None
 
 
-def _build_seed_blueprints() -> list[dict]:
-    """Create deterministic public starter blueprints from presets without burning LLM quota."""
-    seeds = []
-    for preset in PRESET_SCENARIOS:
-        payload = DecomposeInput(
-            role=RoleType(preset["role"]),
-            selected_tasks=preset["selected_tasks"],
-            volume_tier=VolumeTier(preset["volume_tier"]),
-            tools_used=preset["tools_used"],
-            custom_note=preset["custom_note"],
-        )
-        # Run deterministic pipeline without calling external Gemini API during seed.
-        from mcp_server.tools import (
-            build_automation_blueprint_tool,
-            classify_step_risks_tool,
-            decompose_workflow_tool,
-        )
-        from mcp_server.schemas import BuildBlueprintInput, ClassifyRisksInput
-
-        dec = decompose_workflow_tool(payload)
-        cls = classify_step_risks_tool(
-            ClassifyRisksInput(steps=dec.steps, total_manual_hours_weekly=dec.total_manual_hours_weekly)
-        )
-        bp = build_automation_blueprint_tool(
-            BuildBlueprintInput(
-                role=dec.role,
-                workflow_title=dec.workflow_title,
-                tools_used=dec.tools_used,
-                classified_steps=cls.classified_steps,
-            )
-        )
-        audit_result = {
-            "workflow_title": dec.workflow_title,
-            "role": dec.role.value,
-            "volume_tier": dec.volume_tier.value,
-            "tools_used": dec.tools_used,
-            "readiness_score": cls.readiness_score,
-            "total_manual_hours_weekly": cls.total_manual_hours_weekly,
-            "hours_saved_weekly": cls.hours_saved_weekly,
-            "counts": {
-                "auto_full": cls.auto_full_count,
-                "ai_assist": cls.ai_assist_count,
-                "human_gate": cls.human_gate_count,
-            },
-            "executive_summary": (
-                f"Community template for {preset['label']}: saves ~{cls.hours_saved_weekly} hrs/week "
-                f"with {cls.human_gate_count} protected human approval gate(s)."
-            ),
-            "quick_win": f"Start by automating '{cls.classified_steps[0].title}'.",
-            "sample_messy_input": f"Sample messy message for {preset['label']} workflow testing.",
-            "classified_steps": [s.model_dump(mode="json") for s in cls.classified_steps],
-            "sheet_columns": bp.sheet_columns,
-            "step_prompts": [p.model_dump(mode="json") for p in bp.step_prompts],
-        }
-        seeds.append(
-            {
-                "role": dec.role.value,
-                "title": preset["label"],
-                "input_payload": payload.model_dump(mode="json"),
-                "audit_result": audit_result,
-                "pro_pack": {
-                    "n8n_workflow_json": bp.n8n_workflow_json,
-                    "markdown_sop": bp.markdown_sop,
-                },
-                "readiness_score": cls.readiness_score,
-                "hours_saved_weekly": cls.hours_saved_weekly,
-            }
-        )
-    return seeds
-
-
-def check_database_status() -> dict:
-    """Verify PostgreSQL connectivity when DATABASE_URL is configured."""
-    if not get_database_url():
-        return {
-            "configured": False,
-            "connected": False,
-            "schema": DB_SCHEMA,
-            "detail": "DATABASE_URL not set yet",
-        }
-
-    try:
-        with get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1;")
-                cur.fetchone()
-        return {
-            "configured": True,
-            "connected": True,
-            "schema": DB_SCHEMA,
-            "detail": f"PostgreSQL connected ({DB_SCHEMA} schema)",
-        }
-    except Exception as exc:
-        return {
-            "configured": True,
-            "connected": False,
-            "schema": DB_SCHEMA,
-            "detail": str(exc),
-        }
-
-
 @app.get("/api/py/health")
-def health_check() -> dict:
-    """Return service, Gemini/Pi config flags, and database health status."""
-    db_status = check_database_status()
+def health_check() -> dict[str, Any]:
     return {
         "status": "ok",
-        "app": "FlowLens AI",
-        "version": "1.0.0",
-        "backend": "FastAPI (Python)",
+        "service": "FlowLens AI",
+        "version": "2.0.0",
+        "db_configured": bool(get_database_url()),
+        "db_schema": DB_SCHEMA,
         "gemini_configured": bool(os.getenv("GEMINI_API_KEY")),
         "pi_api_configured": bool(get_pi_api_key()),
-        "database": db_status,
+        "mcp_endpoint": "/api/py/mcp",
+        "mcp_tools": [t["name"] for t in MCP_TOOL_REGISTRY],
     }
 
 
 @app.get("/api/py/presets")
-def get_presets() -> dict:
-    """Return the 3-tap configurator catalog and 1-tap instant presets."""
+def get_presets() -> dict[str, Any]:
+    if get_database_url():
+        try:
+            seed_public_trips_if_empty(build_seed_trips)
+        except Exception:
+            pass
     return {
         "ok": True,
-        "roles": ROLE_CATALOG,
-        "tools": TOOL_OPTIONS,
-        "presets": PRESET_SCENARIOS,
+        "showcase_cities": SHOWCASE_CITIES,
+        "interests": INTEREST_OPTIONS,
+        "pace_options": ["relaxed", "balanced", "packed"],
     }
 
 
 @app.post("/api/py/init-db")
-def bootstrap_database() -> dict:
-    """Idempotently create the active schema and fl_* tables."""
-    result = init_tables(force=True)
+def initialize_database(force: bool = False) -> dict[str, Any]:
+    if not get_database_url():
+        raise HTTPException(status_code=503, detail="DATABASE_URL is not configured.")
+    info = init_tables(force=force)
+    seeded = seed_public_trips_if_empty(build_seed_trips)
+    return {"ok": True, **info, "seeded_public_trips": seeded}
+
+
+@app.post("/api/py/explore")
+async def explore_city(req: ExploreRequest) -> Any:
+    result = await explore_destination_async(
+        destination=req.destination,
+        days=req.days,
+        interests=req.interests,
+        pace=req.pace,
+        user_id=req.user_id,
+        publish=req.publish,
+        skip_llm=req.skip_llm,
+        save=True,
+    )
+    if not result.get("ok"):
+        return JSONResponse(status_code=400, content=result)
+    return result
+
+
+@app.get("/api/py/trips/{trip_id}")
+def get_trip(trip_id: int) -> dict[str, Any]:
+    if not get_database_url():
+        raise HTTPException(status_code=503, detail="DATABASE_URL is not configured.")
+    row = get_trip_by_id(trip_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Trip not found.")
+    return {"ok": True, "trip": row}
+
+
+@app.post("/api/py/trips/{trip_id}/publish")
+def publish_trip(trip_id: int, req: PublishRequest | None = None) -> dict[str, Any]:
+    if not get_database_url():
+        raise HTTPException(status_code=503, detail="DATABASE_URL is not configured.")
+    updated = publish_trip_to_library(trip_id, req.user_id if req else None)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Trip not found.")
+    return {"ok": True, "trip": updated}
+
+
+@app.post("/api/py/trips/{trip_id}/upvote")
+def upvote_public_trip(trip_id: int, req: UpvoteRequest | None = None) -> dict[str, Any]:
+    if not get_database_url():
+        raise HTTPException(status_code=503, detail="DATABASE_URL is not configured.")
+    result = upvote_trip(trip_id, req.user_id if req else None)
     return {"ok": True, **result}
 
 
-@app.post("/api/py/audit")
-def create_workflow_audit(payload: DecomposeInput) -> dict:
-    """Run the 4-step MCP tool + guardrail + Gemini pipeline and persist the audit."""
-    result = run_workflow_audit(payload, persist=True)
-    if not result.get("ok"):
-        raise HTTPException(status_code=400, detail=result)
-    return result
-
-
-@app.get("/api/py/audits/{audit_id}")
-def fetch_workflow_audit(audit_id: int) -> dict:
-    """Retrieve a saved workflow audit by ID."""
-    record = get_audit_by_id(audit_id)
-    if not record:
-        raise HTTPException(status_code=404, detail={"ok": False, "message": "Audit not found"})
-    return {"ok": True, "record": record}
-
-
-@app.post("/api/py/audits/{audit_id}/publish")
-def publish_audit(audit_id: int, payload: PublishRequest | None = None) -> dict:
-    """Publish a workflow audit to the public Community Blueprint Library."""
-    updated = publish_audit_to_library(audit_id, user_id=payload.user_id if payload else None)
-    if not updated:
-        raise HTTPException(status_code=404, detail={"ok": False, "message": "Audit not found"})
-    return {"ok": True, **updated}
-
-
-@app.post("/api/py/audits/{audit_id}/upvote")
-def upvote_audit(audit_id: int, payload: UpvoteRequest | None = None) -> dict:
-    """Upvote a public community blueprint."""
-    result = upvote_blueprint(audit_id, user_id=payload.user_id if payload else None)
-    return result
-
-
-@app.post("/api/py/sandbox-test")
-def test_live_extractor(payload: SandboxExtractRequest) -> dict:
-    """Run a live single-shot extraction test using the audit's tracking schema."""
-    return run_sandbox_extractor(payload.sample_text, payload.sheet_columns)
-
-
 @app.get("/api/py/library")
-def list_library_blueprints(role: str = "all", query: str = "", limit: int = 12) -> dict:
-    """Browse public community blueprints stored in Neon PostgreSQL."""
-    try:
-        seed_public_blueprints_if_empty(_build_seed_blueprints)
-    except Exception:
-        pass
-    return search_community_blueprints_tool(
-        SearchBlueprintsInput(role=role, query=query, limit=limit)
-    )
+def get_community_library(q: str = "", limit: int = 12) -> dict[str, Any]:
+    if not get_database_url():
+        seeds = build_seed_trips()
+        filtered = [
+            {
+                "id": idx + 1,
+                "city": s["city"],
+                "country": s["country"],
+                "title": s["title"],
+                "days": s["days"],
+                "interests": s["interests"],
+                "readiness_score": s["readiness_score"],
+                "total_distance_km": s["total_distance_km"],
+                "upvotes": 4 - idx,
+                "trip_data": s["trip_data"],
+                "author_username": "flowlens_curator",
+            }
+            for idx, s in enumerate(seeds)
+            if not q.strip() or q.strip().lower() in (s["city"] + " " + s["title"]).lower()
+        ]
+        return {"ok": True, "items": filtered[:limit]}
+
+    seed_public_trips_if_empty(build_seed_trips)
+    data = search_community_trips_tool(query=q, limit=min(max(limit, 1), 30))
+    return {"ok": True, "items": data["trips"]}
+
+
+@app.post("/api/py/bookings/preview")
+def create_demo_booking(req: BookingPreviewRequest) -> dict[str, Any]:
+    code = f"FL-{secrets.token_hex(3).upper()}"
+    if get_database_url():
+        booking = create_booking_record(
+            booking_code=code,
+            trip_id=req.trip_id,
+            user_id=req.user_id,
+            experience_title=req.experience_title,
+            city=req.city,
+            amount_pi=req.amount_pi,
+            status="reserved_demo",
+        )
+    else:
+        booking = {
+            "id": 0,
+            "booking_code": code,
+            "experience_title": req.experience_title,
+            "city": req.city,
+            "amount_pi": req.amount_pi,
+            "status": "reserved_demo",
+        }
+    return {
+        "ok": True,
+        "booking": booking,
+        "mode": "testnet_demo",
+        "note": "Testnet Experience Pass reserved. Live Pi wallet settlement activates when PI_API_KEY is configured.",
+    }
 
 
 @app.post("/api/py/auth/pi")
-async def pi_authenticate(payload: PiAuthRequest) -> dict:
-    """Verify Pi Browser accessToken with /v2/me and upsert Pioneer in PostgreSQL."""
-    verified = await verify_pi_access_token(payload.access_token)
-    if not verified.get("ok"):
-        raise HTTPException(status_code=401, detail=verified)
-
-    user = upsert_pi_user(verified["uid"], verified["username"])
+async def authenticate_pi_user(req: PiAuthRequest) -> dict[str, Any]:
+    if not get_pi_api_key():
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "PI_API_KEY_MISSING",
+                "message": "Server PI_API_KEY is not configured yet. Testnet Demo mode works without Pi Developer Portal credentials.",
+            },
+        )
+    pi_profile = await verify_pi_access_token(req.access_token)
+    user = upsert_pi_user(pi_profile["uid"], pi_profile["username"])
     return {"ok": True, "user": user}
 
 
 @app.post("/api/py/payments/approve")
-async def pi_payment_approve(payload: PaymentApproveRequest) -> dict:
-    """Approve a Pi U2A payment on the server before the user signs in Pi Wallet."""
-    res = await approve_pi_payment(payload.payment_id)
-    if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res)
+async def approve_payment_endpoint(req: PaymentApproveRequest) -> dict[str, Any]:
+    if not get_pi_api_key():
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "PI_API_KEY_MISSING",
+                "message": "Server PI_API_KEY is not configured yet. Real Pi approval activates in Phase 2.",
+            },
+        )
+    if get_database_url():
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT status FROM fl_payments WHERE payment_id = %s",
+                    (req.payment_id,),
+                )
+                row = cur.fetchone()
+                if row and row[0] in {"approved", "completed"}:
+                    return {"ok": True, "already_processed": True, "status": row[0]}
 
-    record = record_payment_status(
-        payment_id=payload.payment_id,
+    pi_resp = await approve_pi_payment(req.payment_id)
+    record_payment_status(
+        payment_id=req.payment_id,
         status="approved",
-        amount_pi=payload.amount_pi,
-        user_id=payload.user_id,
-        audit_id=payload.audit_id,
+        amount_pi=req.amount_pi,
+        user_id=req.user_id,
+        audit_id=req.audit_id,
     )
-    return {"ok": True, "record": record}
+    return {"ok": True, "pi": pi_resp}
 
 
 @app.post("/api/py/payments/complete")
-async def pi_payment_complete(payload: PaymentCompleteRequest) -> dict:
-    """Complete a signed Pi U2A payment on the server and unlock the Pro Pack."""
-    res = await complete_pi_payment(payload.payment_id, payload.txid)
-    if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res)
-
-    record = record_payment_status(
-        payment_id=payload.payment_id,
+async def complete_payment_endpoint(req: PaymentCompleteRequest) -> dict[str, Any]:
+    if not get_pi_api_key():
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "PI_API_KEY_MISSING",
+                "message": "Server PI_API_KEY is not configured yet. Real Pi settlement activates in Phase 2.",
+            },
+        )
+    pi_resp = await complete_pi_payment(req.payment_id, req.txid)
+    record_payment_status(
+        payment_id=req.payment_id,
         status="completed",
-        user_id=payload.user_id,
-        audit_id=payload.audit_id,
-        txid=payload.txid,
+        txid=req.txid,
+        user_id=req.user_id,
+        audit_id=req.audit_id,
     )
-    return {"ok": True, "record": record}
+    return {"ok": True, "pi": pi_resp}
 
 
 @app.get("/api/py/mcp-info")
-def get_mcp_manifest() -> dict:
-    """Expose available MCP tools metadata for developers and reviewers."""
-    tools = [
-        {"name": name, "description": (tool.description or "").strip()}
-        for name, tool in mcp._tool_manager._tools.items()
-    ]
-    return {"ok": True, "server_name": "FlowLens AI", "transport": "stdio / mcp 2.x", "tools": tools}
+def mcp_info() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "protocol": "JSON-RPC 2.0 (Model Context Protocol)",
+        "protocol_version": "2024-11-05",
+        "endpoint": "/api/py/mcp",
+        "transport": "Streamable HTTP JSON-RPC",
+        "tools": MCP_TOOL_REGISTRY,
+    }
+
+
+@app.post("/api/py/mcp")
+async def remote_mcp_jsonrpc(request: Request) -> JSONResponse:
+    """Stateless Remote MCP JSON-RPC 2.0 server endpoint."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(
+            status_code=400,
+            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+        )
+
+    req_id = body.get("id")
+    method = str(body.get("method") or "")
+    params = body.get("params") or {}
+
+    if method == "initialize":
+        return JSONResponse(
+            content={
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": "FlowLens AI Remote MCP", "version": "2.0.0"},
+                },
+            }
+        )
+
+    if method == "notifications/initialized":
+        return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": {}})
+
+    if method == "tools/list":
+        return JSONResponse(
+            content={
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"tools": MCP_TOOL_REGISTRY},
+            }
+        )
+
+    if method == "tools/call":
+        tool_name = str(params.get("name") or "")
+        args = params.get("arguments") or {}
+        try:
+            if tool_name == "geocode_destination":
+                res = await geocode_destination_async(str(args.get("city_query", "")))
+                payload = res.model_dump()
+            elif tool_name == "fetch_real_places":
+                res = await fetch_real_places_async(
+                    city_name=str(args.get("city_name", "")),
+                    latitude=float(args.get("latitude", 0.0)),
+                    longitude=float(args.get("longitude", 0.0)),
+                    interests=args.get("interests") or [],
+                    limit=int(args.get("limit") or 10),
+                )
+                payload = res.model_dump()
+            elif tool_name == "get_live_weather":
+                res = await get_live_weather_async(
+                    latitude=float(args.get("latitude", 0.0)),
+                    longitude=float(args.get("longitude", 0.0)),
+                    days=int(args.get("days") or 3),
+                )
+                payload = res.model_dump()
+            elif tool_name == "validate_route_flow":
+                res = validate_route_flow_tool(
+                    city_center_lat=float(args.get("city_center_lat", 0.0)),
+                    city_center_lng=float(args.get("city_center_lng", 0.0)),
+                    stops=args.get("stops") or [],
+                    rain_probability_day1=int(args.get("rain_probability_day1") or 0),
+                )
+                payload = res.model_dump()
+            elif tool_name == "search_community_trips":
+                payload = search_community_trips_tool(
+                    query=str(args.get("query") or ""),
+                    limit=int(args.get("limit") or 8),
+                )
+            else:
+                return JSONResponse(
+                    content={
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {"code": -32601, "message": f"Unknown tool: {tool_name}"},
+                    }
+                )
+        except Exception as exc:
+            return JSONResponse(
+                content={
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(exc)})}],
+                        "isError": True,
+                    },
+                }
+            )
+
+        return JSONResponse(
+            content={
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(payload)}],
+                    "structuredContent": payload,
+                    "isError": not bool(payload.get("ok", True)),
+                },
+            }
+        )
+
+    return JSONResponse(
+        content={
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32601, "message": f"Method not found: {method}"},
+        }
+    )

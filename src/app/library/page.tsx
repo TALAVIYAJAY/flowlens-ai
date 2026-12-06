@@ -1,216 +1,204 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowUp, Clock, ExternalLink, Library, Search, UserCheck } from "lucide-react";
-import { usePi } from "@/components/PiProvider";
 
-type BlueprintCard = {
+type LibraryTripItem = {
   id: number;
-  role: string;
+  city: string;
+  country: string;
   title: string;
+  days: number;
+  interests: string[];
   readiness_score: number;
-  hours_saved_weekly: number;
+  total_distance_km: number;
   upvotes: number;
-  author_username: string;
-  created_at: string;
+  author_username?: string;
+  trip_data?: {
+    overview?: string;
+    stops?: Array<{ name: string; photo_url?: string | null }>;
+  };
 };
 
-const ROLE_FILTERS = [
-  { id: "all", label: "All" },
-  { id: "whatsapp_seller", label: "Seller" },
-  { id: "freelancer", label: "Freelancer" },
-  { id: "creator", label: "Creator" },
-  { id: "student", label: "Student" },
-  { id: "local_ops", label: "Local Ops" },
-];
-
-export default function LibraryPage() {
-  const { user, connecting, connectPi } = usePi();
-  const [items, setItems] = useState<BlueprintCard[]>([]);
-  const [roleFilter, setRoleFilter] = useState("all");
+export default function CommunityLibraryPage() {
+  const [items, setItems] = useState<LibraryTripItem[]>([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
-  const [voteNotice, setVoteNotice] = useState<string | null>(null);
+  const [upvotingId, setUpvotingId] = useState<number | null>(null);
 
-  const loadBlueprints = useCallback(async (role: string, q: string) => {
+  const loadLibrary = async (q = "") => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ role, query: q, limit: "12" });
-      const res = await fetch(`/api/py/library?${params.toString()}`);
-      const data = await res.json();
-      if (data.ok && Array.isArray(data.blueprints)) {
-        setItems(data.blueprints);
+      const res = await fetch(`/api/py/library?q=${encodeURIComponent(q)}&limit=18`);
+      const json = await res.json();
+      if (json?.ok) {
+        setItems(json.items || []);
       }
+    } catch {
+      setItems([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  };
 
   useEffect(() => {
-    void loadBlueprints(roleFilter, query);
-  }, [roleFilter, loadBlueprints]);
+    void loadLibrary("");
+  }, []);
 
-  const handleUpvote = async (auditId: number) => {
-    setVoteNotice(null);
-    const res = await fetch(`/api/py/audits/${auditId}/upvote`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_id: user?.id ?? null }),
-    });
-    const json = await res.json();
-    if (json.already_voted) {
-      setVoteNotice("You already upvoted this blueprint.");
-      return;
-    }
-    if (json.ok) {
-      setItems((prev) =>
-        prev.map((item) =>
-          item.id === auditId ? { ...item, upvotes: json.upvotes } : item
-        )
-      );
+  const handleUpvote = async (tripId: number) => {
+    setUpvotingId(tripId);
+    try {
+      const res = await fetch(`/api/py/trips/${tripId}/upvote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json();
+      if (json?.ok) {
+        setItems((prev) =>
+          prev.map((item) =>
+            item.id === tripId ? { ...item, upvotes: json.upvotes ?? item.upvotes + 1 } : item
+          )
+        );
+      }
+    } finally {
+      setUpvotingId(null);
     }
   };
 
   return (
-    <main className="min-h-screen max-w-4xl mx-auto px-4 py-8 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-sm text-amber-400 hover:underline"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to 3-Tap Auditor
-        </Link>
-        <div className="flex items-center gap-2.5">
-          <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
-            <Library className="w-4 h-4 text-amber-400" />
-            Community Blueprints
-          </span>
-          <button
-            type="button"
-            disabled={connecting}
-            onClick={() => void connectPi()}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950"
+    <main className="min-h-screen bg-[#060b16] text-slate-100">
+      <header className="border-b border-slate-800/80 bg-[#060b16]/90">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
+          <Link href="/" className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-sky-500 text-sm font-black text-slate-950">
+              FL
+            </div>
+            <div>
+              <div className="text-sm font-bold text-white">FlowLens AI</div>
+              <div className="text-[11px] text-slate-400">3D Community Route Library</div>
+            </div>
+          </Link>
+
+          <Link
+            href="/"
+            className="rounded-xl bg-emerald-400 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-300"
           >
-            <UserCheck className="w-3.5 h-3.5" />
-            <span>{user ? `@${user.username}` : "Connect Pi"}</span>
-          </button>
+            New 3D Exploration
+          </Link>
         </div>
-      </div>
+      </header>
 
-      <div className="space-y-3">
-        <h1 className="text-2xl font-bold text-white">
-          Community Automation Library
-        </h1>
-        <p className="text-sm text-slate-400">
-          Browse verified workflow blueprints, upvote helpful templates, or load
-          any blueprint straight into your workspace.
-        </p>
+      <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
+              Community 3D City Routes
+            </h1>
+            <p className="mt-1 text-sm text-slate-400">
+              Browse spatially verified routes and launch any city straight into the interactive 3D map.
+            </p>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          {ROLE_FILTERS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setRoleFilter(f.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition ${
-                roleFilter === f.id
-                  ? "bg-amber-400 text-slate-950 border-amber-300"
-                  : "bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void loadBlueprints(roleFilter, query);
-          }}
-          className="flex gap-2"
-        >
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void loadLibrary(query);
+            }}
+            className="flex gap-2"
+          >
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search blueprints (e.g. WhatsApp, student, freelancer)..."
-              className="w-full rounded-xl bg-slate-900 border border-slate-800 pl-9 pr-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+              placeholder="Search city or landmark..."
+              className="w-56 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
             />
-          </div>
-          <button
-            type="submit"
-            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200"
-          >
-            Search
-          </button>
-        </form>
+            <button
+              type="submit"
+              className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-semibold text-sky-300 hover:border-sky-500"
+            >
+              Search
+            </button>
+          </form>
+        </div>
 
-        {voteNotice && (
-          <p className="text-xs text-amber-300">{voteNotice}</p>
+        {loading ? (
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-slate-400">
+            Loading verified 3D city flows...
+          </div>
+        ) : items.length === 0 ? (
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-slate-400">
+            No matching public routes yet. Explore a new city and click Publish 3D Route.
+          </div>
+        ) : (
+          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+            {items.map((item) => {
+              const coverPhoto = item.trip_data?.stops?.find((s) => s.photo_url)?.photo_url;
+              return (
+                <article
+                  key={item.id}
+                  className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/75 shadow-lg"
+                >
+                  <div>
+                    <div className="relative h-40 bg-slate-950">
+                      {coverPhoto ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={coverPhoto}
+                          alt={item.title}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full items-center justify-center bg-gradient-to-br from-slate-900 to-sky-950 text-xs font-semibold text-sky-300">
+                          {item.city}, {item.country}
+                        </div>
+                      )}
+                      <span className="absolute left-3 top-3 rounded-full bg-slate-950/90 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+                        Score {item.readiness_score}/100
+                      </span>
+                    </div>
+
+                    <div className="p-4 space-y-2">
+                      <div className="flex items-center justify-between text-xs text-slate-400">
+                        <span>
+                          {item.city}, {item.country}
+                        </span>
+                        <span>
+                          {item.days}d · {item.total_distance_km} km
+                        </span>
+                      </div>
+                      <h2 className="text-base font-bold text-white line-clamp-2">{item.title}</h2>
+                      {item.trip_data?.overview && (
+                        <p className="text-xs text-slate-400 line-clamp-2">
+                          {item.trip_data.overview}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-slate-800 bg-slate-950/75 px-4 py-3">
+                    <button
+                      type="button"
+                      disabled={upvotingId === item.id}
+                      onClick={() => void handleUpvote(item.id)}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-amber-400"
+                    >
+                      Upvote ({item.upvotes})
+                    </button>
+                    <Link
+                      href={`/?load_trip=${item.id}`}
+                      className="rounded-lg bg-emerald-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-300"
+                    >
+                      Fly in 3D →
+                    </Link>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         )}
       </div>
-
-      {loading ? (
-        <div className="text-sm text-slate-400">Loading blueprints...</div>
-      ) : items.length === 0 ? (
-        <div className="rounded-2xl bg-slate-900/70 border border-slate-800 p-6 text-center space-y-3">
-          <p className="text-sm text-slate-300">
-            No blueprints matched that filter.
-          </p>
-          <Link
-            href="/"
-            className="inline-block px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-semibold text-xs"
-          >
-            Run a 3-Tap Audit Now
-          </Link>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {items.map((item) => (
-            <div
-              key={item.id}
-              className="rounded-2xl bg-slate-900/70 border border-slate-800 p-4 space-y-3 flex flex-col justify-between"
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span>@{item.author_username}</span>
-                  <span>Readiness: {item.readiness_score}/100</span>
-                </div>
-                <h2 className="font-semibold text-white">{item.title}</h2>
-                <div className="flex items-center gap-3 text-xs text-emerald-400">
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5" />
-                    {item.hours_saved_weekly}h/wk saved
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
-                <button
-                  type="button"
-                  onClick={() => void handleUpvote(item.id)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200"
-                >
-                  <ArrowUp className="w-3.5 h-3.5 text-amber-400" />
-                  <span>{item.upvotes}</span>
-                </button>
-                <Link
-                  href={`/?load_audit=${item.id}`}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-400 hover:text-amber-300"
-                >
-                  <span>Load Blueprint</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </Link>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
     </main>
   );
 }

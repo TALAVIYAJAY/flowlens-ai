@@ -1,479 +1,410 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import {
-  Briefcase,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Clapperboard,
-  GraduationCap,
-  Library,
-  Loader2,
-  ShoppingBag,
-  Sparkles,
-  Store,
-  UserCheck,
-  Workflow,
-  Zap,
-} from "lucide-react";
-import AuditResults, { AuditResponse } from "@/components/AuditResults";
+import { useSearchParams } from "next/navigation";
+import TripResults, { type TripResult } from "@/components/TripResults";
 import { usePi } from "@/components/PiProvider";
 
-type TaskDef = {
+type ShowcaseCity = {
   id: string;
   label: string;
-  description: string;
-  base_minutes: number;
+  city: string;
+  country: string;
+  days: number;
+  interests: string[];
+  subtitle: string;
+  badge: string;
 };
 
-type RoleDef = {
-  label: string;
-  short: string;
-  tasks: TaskDef[];
-};
-
-type PresetDef = {
-  id: string;
-  label: string;
-  role: string;
-  selected_tasks: string[];
-  volume_tier: string;
-  tools_used: string[];
-  custom_note: string;
-};
-
-type PresetsPayload = {
-  ok: boolean;
-  roles: Record<string, RoleDef>;
-  tools: string[];
-  presets: PresetDef[];
-};
-
-const ROLE_ICONS: Record<string, typeof ShoppingBag> = {
-  whatsapp_seller: ShoppingBag,
-  freelancer: Briefcase,
-  creator: Clapperboard,
-  student: GraduationCap,
-  local_ops: Store,
-};
-
-const VOLUME_OPTIONS = [
-  { id: "low_5_15", label: "5–15 / day" },
-  { id: "medium_15_50", label: "15–50 / day" },
-  { id: "high_50_plus", label: "50+ / day" },
+const FALLBACK_SHOWCASE: ShowcaseCity[] = [
+  {
+    id: "jaipur-heritage",
+    label: "Jaipur in 3D",
+    city: "Jaipur",
+    country: "India",
+    days: 2,
+    interests: ["Culture & Landmarks", "Food & Cafes", "Hidden Gems"],
+    subtitle: "Pink City forts, stepwells & bazaar chai route",
+    badge: "Heritage Flow",
+  },
+  {
+    id: "tokyo-skyline",
+    label: "Tokyo Skyline",
+    city: "Tokyo",
+    country: "Japan",
+    days: 2,
+    interests: ["Nightlife & Streets", "Food & Cafes", "Nature & Views"],
+    subtitle: "Shrines, neon alleys & rooftop observation flow",
+    badge: "Urban Lens",
+  },
+  {
+    id: "dubai-creek",
+    label: "Dubai Creek & Frame",
+    city: "Dubai",
+    country: "UAE",
+    days: 2,
+    interests: ["Culture & Landmarks", "Nature & Views", "Nightlife & Streets"],
+    subtitle: "Old creek abra boats, souks & modern skyline",
+    badge: "Contrast Tour",
+  },
+  {
+    id: "paris-seine",
+    label: "Paris Left Bank",
+    city: "Paris",
+    country: "France",
+    days: 2,
+    interests: ["Museums & Art", "Food & Cafes", "Culture & Landmarks"],
+    subtitle: "Riverside museums, bookshops & cafe terraces",
+    badge: "Art Walk",
+  },
 ];
 
-export default function HomePage() {
-  const { user, connecting, error: piError, connectPi } = usePi();
+const FALLBACK_INTERESTS = [
+  "Culture & Landmarks",
+  "Food & Cafes",
+  "Nature & Views",
+  "Museums & Art",
+  "Nightlife & Streets",
+  "Hidden Gems",
+];
 
-  const [catalog, setCatalog] = useState<PresetsPayload | null>(null);
-  const [role, setRole] = useState("whatsapp_seller");
-  const [selectedTasks, setSelectedTasks] = useState<string[]>([
-    "price_stock_faq",
-    "order_sheet_entry",
-    "refund_complaints",
+function HomePlannerInner() {
+  const searchParams = useSearchParams();
+  const { user, sdkLoaded, connecting, connectPi } = usePi();
+
+  const [showcaseCities, setShowcaseCities] = useState<ShowcaseCity[]>(FALLBACK_SHOWCASE);
+  const [interestOptions, setInterestOptions] = useState<string[]>(FALLBACK_INTERESTS);
+
+  const [destination, setDestination] = useState("Jaipur");
+  const [days, setDays] = useState(2);
+  const [selectedInterests, setSelectedInterests] = useState<string[]>([
+    "Culture & Landmarks",
+    "Food & Cafes",
   ]);
-  const [volumeTier, setVolumeTier] = useState("medium_15_50");
-  const [toolsUsed, setToolsUsed] = useState<string[]>(["WhatsApp", "Google Sheets"]);
-  const [showCustom, setShowCustom] = useState(false);
-  const [customNote, setCustomNote] = useState("");
-  const [running, setRunning] = useState(false);
-  const [auditError, setAuditError] = useState<string | null>(null);
-  const [result, setResult] = useState<AuditResponse | null>(null);
+  const [pace, setPace] = useState("balanced");
 
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [recoveryHint, setRecoveryHint] = useState<string | null>(null);
+  const [trip, setTrip] = useState<TripResult | null>(null);
+
+  // Load presets + optional ?load_trip=ID from community library
   useEffect(() => {
     fetch("/api/py/presets")
-      .then((res) => res.json() as Promise<PresetsPayload>)
+      .then((res) => res.json())
       .then((data) => {
-        if (data.ok) setCatalog(data);
+        if (data?.showcase_cities?.length) setShowcaseCities(data.showcase_cities);
+        if (data?.interests?.length) setInterestOptions(data.interests);
       })
       .catch(() => {});
 
-    const params = new URLSearchParams(window.location.search);
-    const loadId = params.get("load_audit");
+    const loadId = searchParams.get("load_trip");
     if (loadId) {
-      fetch(`/api/py/audits/${encodeURIComponent(loadId)}`)
+      setLoading(true);
+      fetch(`/api/py/trips/${loadId}`)
         .then((res) => res.json())
-        .then((json) => {
-          if (json.ok && json.record) {
-            const rec = json.record;
-            if (rec.input_payload) {
-              setRole(rec.input_payload.role || "whatsapp_seller");
-              setSelectedTasks(rec.input_payload.selected_tasks || []);
-              setVolumeTier(rec.input_payload.volume_tier || "medium_15_50");
-              setToolsUsed(rec.input_payload.tools_used || []);
-            }
-            setResult({
-              ok: true,
-              audit_id: rec.id,
-              db_saved: true,
-              is_pro_unlocked: rec.is_pro_unlocked,
-              is_public: rec.is_public,
-              audit: rec.audit_result,
-              pro_pack: rec.pro_pack,
-              agent_trace: [],
+        .then((data) => {
+          if (data?.ok && data?.trip?.trip_data) {
+            const loaded: TripResult = {
+              trip_id: data.trip.id,
+              is_public: data.trip.is_public,
+              ...data.trip.trip_data,
+            };
+            setTrip(loaded);
+            setDestination(loaded.city);
+            setDays(loaded.days);
+          }
+        })
+        .catch(() => {})
+        .finally(() => setLoading(false));
+    } else {
+      // Load starter Jaipur route immediately so first-time visitors see live 3D buildings right away
+      fetch("/api/py/library?limit=1")
+        .then((res) => res.json())
+        .then((data) => {
+          const first = data?.items?.[0];
+          if (first?.trip_data) {
+            setTrip({
+              trip_id: first.id,
+              is_public: true,
+              ...first.trip_data,
             });
           }
         })
         .catch(() => {});
     }
-  }, []);
+  }, [searchParams]);
 
-  const currentRole = catalog?.roles?.[role];
-
-  const handleRoleSwitch = (newRole: string) => {
-    setRole(newRole);
-    const nextTasks = catalog?.roles?.[newRole]?.tasks ?? [];
-    setSelectedTasks(nextTasks.slice(0, 3).map((t) => t.id));
-    setAuditError(null);
+  const toggleInterest = (interest: string) => {
+    setSelectedInterests((prev) => {
+      if (prev.includes(interest)) {
+        return prev.length > 1 ? prev.filter((item) => item !== interest) : prev;
+      }
+      return prev.length >= 4 ? [...prev.slice(1), interest] : [...prev, interest];
+    });
   };
 
-  const toggleTask = (taskId: string) => {
-    setSelectedTasks((prev) =>
-      prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId]
-    );
-  };
-
-  const toggleTool = (tool: string) => {
-    setToolsUsed((prev) =>
-      prev.includes(tool) ? prev.filter((t) => t !== tool) : [...prev, tool]
-    );
-  };
-
-  const runAudit = async (override?: {
-    role: string;
-    selected_tasks: string[];
-    volume_tier: string;
-    tools_used: string[];
-    custom_note: string;
+  const runExplore = async (opts?: {
+    city?: string;
+    tripDays?: number;
+    interests?: string[];
   }) => {
-    setRunning(true);
-    setAuditError(null);
-    const payload = override ?? {
-      role,
-      selected_tasks: selectedTasks,
-      volume_tier: volumeTier,
-      tools_used: toolsUsed,
-      custom_note: customNote,
-    };
+    const targetCity = (opts?.city ?? destination).trim();
+    const targetDays = opts?.tripDays ?? days;
+    const targetInterests = opts?.interests ?? selectedInterests;
 
+    if (!targetCity) {
+      setErrorMsg("Enter a destination city to generate a 3D city flow.");
+      return;
+    }
+
+    setLoading(true);
+    setErrorMsg(null);
+    setRecoveryHint(null);
     try {
-      const res = await fetch("/api/py/audit", {
+      const res = await fetch("/api/py/explore", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          destination: targetCity,
+          days: targetDays,
+          interests: targetInterests,
+          pace,
+          user_id: user?.id ?? null,
+          publish: false,
+        }),
       });
       const json = await res.json();
-      if (!res.ok) {
-        const errDetail = json?.detail?.error;
-        setAuditError(
-          errDetail
-            ? `${errDetail.message} (${errDetail.recovery_hint})`
-            : "Could not complete audit."
-        );
-      } else {
-        setResult(json as AuditResponse);
+      if (!res.ok || !json.ok) {
+        setErrorMsg(json?.message || json?.detail || "Could not build 3D city route.");
+        if (json?.recovery_hint) setRecoveryHint(json.recovery_hint);
+        return;
       }
-    } catch (err: unknown) {
-      setAuditError(err instanceof Error ? err.message : "Network error");
+      setTrip(json as TripResult);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Network error during MCP planning.");
     } finally {
-      setRunning(false);
+      setLoading(false);
     }
   };
 
-  const applyPreset = (preset: PresetDef) => {
-    setRole(preset.role);
-    setSelectedTasks(preset.selected_tasks);
-    setVolumeTier(preset.volume_tier);
-    setToolsUsed(preset.tools_used);
-    setCustomNote(preset.custom_note);
-    void runAudit({
-      role: preset.role,
-      selected_tasks: preset.selected_tasks,
-      volume_tier: preset.volume_tier,
-      tools_used: preset.tools_used,
-      custom_note: preset.custom_note,
+  const handlePresetClick = (preset: ShowcaseCity) => {
+    setDestination(preset.city);
+    setDays(preset.days);
+    setSelectedInterests(preset.interests);
+    void runExplore({
+      city: preset.city,
+      tripDays: preset.days,
+      interests: preset.interests,
     });
   };
 
   return (
-    <main className="min-h-screen flex flex-col justify-between px-4 py-6 sm:px-6 lg:px-8 max-w-5xl mx-auto">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
-        <div className="flex items-center gap-2.5">
-          <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-400">
-            <Workflow className="w-5 h-5" />
-          </div>
-          <div>
-            <span className="font-semibold tracking-tight text-lg text-white block leading-none">
-              FlowLens AI
-            </span>
-            <span className="text-[11px] text-slate-400">
-              MCP-First Workflow Auditor
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Link
-            href="/library"
-            className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80"
-          >
-            <Library className="w-3.5 h-3.5 text-amber-400" />
-            <span>Blueprints</span>
+    <div className="min-h-screen bg-[#060b16] text-slate-100">
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#060b16]/90 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <Link href="/" className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-sky-500 text-sm font-black text-slate-950">
+              FL
+            </div>
+            <div>
+              <div className="text-sm font-bold tracking-tight text-white">FlowLens AI</div>
+              <div className="text-[11px] text-slate-400">3D Visual Travel Lens · MCP</div>
+            </div>
           </Link>
 
-          <button
-            type="button"
-            disabled={connecting}
-            onClick={() => void connectPi()}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 transition"
-          >
-            <UserCheck className="w-3.5 h-3.5" />
-            <span>
+          <nav className="flex items-center gap-2 sm:gap-3 text-xs font-medium">
+            <Link
+              href="/library"
+              className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-slate-200 transition hover:border-slate-700"
+            >
+              3D Community Routes
+            </Link>
+            <Link
+              href="/privacy"
+              className="hidden sm:inline-flex rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-slate-400 hover:text-slate-200"
+            >
+              Privacy
+            </Link>
+            <button
+              type="button"
+              disabled={connecting}
+              onClick={() => void connectPi()}
+              className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 font-semibold text-amber-300 transition hover:bg-amber-500/25"
+            >
               {user
                 ? `@${user.username}`
-                : connecting
-                ? "Connecting..."
-                : "Connect Pi"}
-            </span>
-          </button>
+                : sdkLoaded
+                ? connecting
+                  ? "Connecting..."
+                  : "Connect Pi"
+                : "Testnet Preview"}
+            </button>
+          </nav>
         </div>
       </header>
 
-      {piError && (
-        <div className="mt-3 rounded-xl bg-slate-900 border border-amber-500/30 px-3.5 py-2 text-xs text-amber-300">
-          {piError}
-        </div>
-      )}
-
-      <div className="my-8 space-y-8 flex-1">
-        {/* Hero Header */}
-        <div className="text-center space-y-3">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs text-slate-300">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>Zero-Typing 3-Tap Audit • Powered by Google Gemini &amp; MCP</span>
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
-            Audit Your Daily Workflow in{" "}
-            <span className="text-amber-400">3 Taps</span>
-          </h1>
-          <p className="text-sm sm:text-base text-slate-400 max-w-2xl mx-auto">
-            See which tasks are safe to automate, keep high-risk approvals behind
-            human gates, and get ready-to-use prompts, sheet columns, and n8n JSON.
-          </p>
-        </div>
-
-        {/* 1-Tap Instant Presets */}
-        {catalog && (
-          <div className="space-y-2">
-            <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-              <Zap className="w-3.5 h-3.5 text-amber-400" />
-              1-Tap Instant Presets
+      <main className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6">
+        {/* Hero & Zero-Friction Destination Form */}
+        <section className="rounded-3xl border border-slate-800 bg-gradient-to-b from-slate-900/90 to-slate-950/95 p-5 sm:p-8 shadow-2xl space-y-6">
+          <div className="max-w-3xl space-y-2.5">
+            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
+              <span>Autonomous Gemini + MCP Travel Architect</span>
+              <span>·</span>
+              <span>Live 3D Map + Real Photos</span>
             </div>
-            <div className="flex flex-wrap gap-2">
-              {catalog.presets.map((preset) => (
+            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+              See any city&apos;s flow in <span className="text-emerald-400">interactive 3D</span>{" "}
+              before you go.
+            </h1>
+            <p className="text-sm text-slate-300">
+              Type a city or tap a showcase route. FlowLens runs real MCP tools for Open-Meteo geocoding & weather, Wikipedia photos, OpenStreetMap POIs, and deterministic spatial guardrails—then flies you stop-by-stop across 3D buildings.
+            </p>
+          </div>
+
+          {/* 1-Tap Showcase City Chips */}
+          <div className="space-y-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              1-Tap 3D Showcase Flows
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {showcaseCities.map((preset) => (
                 <button
                   key={preset.id}
                   type="button"
-                  onClick={() => applyPreset(preset)}
-                  className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-amber-400/40 text-xs text-slate-200 transition"
+                  disabled={loading}
+                  onClick={() => handlePresetClick(preset)}
+                  className="group rounded-2xl border border-slate-800 bg-slate-950/85 p-3.5 text-left transition hover:border-emerald-400/60 hover:bg-slate-900 disabled:opacity-60"
                 >
-                  {preset.label}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-white group-hover:text-emerald-300">
+                      {preset.label}
+                    </span>
+                    <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+                      {preset.badge}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-400 line-clamp-2">{preset.subtitle}</p>
                 </button>
               ))}
             </div>
           </div>
-        )}
 
-        {/* 3-Tap Configurator Card */}
-        <div className="rounded-3xl bg-slate-900/70 border border-slate-800 p-5 sm:p-6 space-y-6">
-          {/* Tap 1: Role */}
-          <div className="space-y-2.5">
-            <div className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-              Tap 1 • Pick Your Role
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-              {Object.entries(catalog?.roles ?? {}).map(([key, item]) => {
-                const Icon = ROLE_ICONS[key] ?? Workflow;
-                const active = role === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => handleRoleSwitch(key)}
-                    className={`rounded-2xl p-3 text-left border transition flex flex-col gap-1.5 ${
-                      active
-                        ? "bg-amber-400/15 border-amber-400 text-white"
-                        : "bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700"
-                    }`}
-                  >
-                    <Icon
-                      className={`w-4 h-4 ${active ? "text-amber-400" : "text-slate-400"}`}
-                    />
-                    <span className="text-xs font-semibold leading-snug">
-                      {item.label}
-                    </span>
-                    <span className="text-[11px] text-slate-400 line-clamp-2">
-                      {item.short}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Tap 2: Painful Tasks */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-                Tap 2 • Tap Painful Daily Tasks (Pick 2+)
-              </span>
-              <span className="text-xs text-slate-400">
-                {selectedTasks.length} selected
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {(currentRole?.tasks ?? []).map((task) => {
-                const selected = selectedTasks.includes(task.id);
-                return (
-                  <button
-                    key={task.id}
-                    type="button"
-                    onClick={() => toggleTask(task.id)}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border transition ${
-                      selected
-                        ? "bg-amber-400 text-slate-950 border-amber-300"
-                        : "bg-slate-950/80 text-slate-300 border-slate-800 hover:border-slate-700"
-                    }`}
-                  >
-                    {selected && <Check className="w-3.5 h-3.5" />}
-                    <span>{task.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Tap 3: Volume & Current Tools */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-                Tap 3A • Daily Volume
+          {/* Custom City Explorer Form */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-950/90 p-4 sm:p-5 space-y-4">
+            <div className="grid gap-3 md:grid-cols-12">
+              <div className="md:col-span-6">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                  Destination City
+                </label>
+                <input
+                  type="text"
+                  value={destination}
+                  onChange={(e) => setDestination(e.target.value)}
+                  placeholder="e.g., Jaipur, Kyoto, Barcelona, Singapore..."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                />
               </div>
-              <div className="flex flex-wrap gap-2">
-                {VOLUME_OPTIONS.map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => setVolumeTier(v.id)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-medium border transition ${
-                      volumeTier === v.id
-                        ? "bg-sky-500/20 text-sky-300 border-sky-400"
-                        : "bg-slate-950/80 text-slate-300 border-slate-800"
-                    }`}
-                  >
-                    {v.label}
-                  </button>
-                ))}
+
+              <div className="md:col-span-3">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                  Trip Length
+                </label>
+                <select
+                  value={days}
+                  onChange={(e) => setDays(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-white focus:border-emerald-400 focus:outline-none"
+                >
+                  {[1, 2, 3, 4, 5].map((d) => (
+                    <option key={d} value={d}>
+                      {d} {d === 1 ? "Day" : "Days"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-3">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                  Travel Pace
+                </label>
+                <select
+                  value={pace}
+                  onChange={(e) => setPace(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-white focus:border-emerald-400 focus:outline-none"
+                >
+                  <option value="relaxed">Relaxed Flow</option>
+                  <option value="balanced">Balanced Highlights</option>
+                  <option value="packed">Full Explorer</option>
+                </select>
               </div>
             </div>
 
-            <div className="space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-                Tap 3B • Current Tools
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-400">Lens Interests:</span>
+                {interestOptions.map((item) => {
+                  const active = selectedInterests.includes(item);
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => toggleInterest(item)}
+                      className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                        active
+                          ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-200"
+                          : "border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500"
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  );
+                })}
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {(catalog?.tools ?? ["WhatsApp", "Google Sheets", "Instagram", "Email"]).map(
-                  (tool) => {
-                    const active = toolsUsed.includes(tool);
-                    return (
-                      <button
-                        key={tool}
-                        type="button"
-                        onClick={() => toggleTool(tool)}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs border transition ${
-                          active
-                            ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
-                            : "bg-slate-950/80 text-slate-400 border-slate-800"
-                        }`}
-                      >
-                        {tool}
-                      </button>
-                    );
-                  }
-                )}
-              </div>
+
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void runExplore()}
+                className="shrink-0 rounded-xl bg-gradient-to-r from-emerald-400 to-sky-400 px-6 py-3 text-sm font-bold text-slate-950 shadow-lg transition hover:brightness-110 disabled:opacity-60"
+              >
+                {loading ? "Running MCP Agents..." : "Explore City in 3D"}
+              </button>
             </div>
           </div>
 
-          {/* Optional Custom Workflow Note */}
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={() => setShowCustom((v) => !v)}
-              className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
-            >
-              {showCustom ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-              <span>Add custom workflow step (optional)</span>
-            </button>
-            {showCustom && (
-              <textarea
-                rows={2}
-                value={customNote}
-                onChange={(e) => setCustomNote(e.target.value)}
-                placeholder="Example: Check supplier emails, update Excel stock sheet, approve refund requests..."
-                className="mt-2 w-full rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-amber-400"
-              />
-            )}
-          </div>
-
-          {auditError && (
-            <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 text-xs text-rose-300">
-              {auditError}
+          {errorMsg && (
+            <div className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-sm text-rose-200">
+              <div className="font-semibold">{errorMsg}</div>
+              {recoveryHint && <div className="mt-1 text-xs text-rose-300">{recoveryHint}</div>}
             </div>
           )}
+        </section>
 
-          <button
-            type="button"
-            disabled={running}
-            onClick={() => void runAudit()}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 font-semibold text-sm transition"
-          >
-            {running ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Running MCP Agent &amp; Gemini Audit...</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-4 h-4" />
-                <span>Generate Automation Blueprint</span>
-              </>
-            )}
-          </button>
+        {/* Active 3D Trip Results */}
+        {loading && !trip && (
+          <div className="rounded-3xl border border-slate-800 bg-slate-900/60 p-10 text-center text-sm text-slate-300">
+            Resolving live city coordinates, Wikipedia photography, and Open-Meteo weather via MCP...
+          </div>
+        )}
+
+        {trip && <TripResults trip={trip} />}
+      </main>
+    </div>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#060b16] p-8 text-center text-sm text-slate-400">
+          Loading FlowLens 3D City Explorer...
         </div>
-
-        {/* Live Audit Output */}
-        {result && <AuditResults data={result} />}
-      </div>
-
-      <footer className="border-t border-slate-800/80 pt-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
-        <span>FlowLens AI • Pi Next Hackathon 2026</span>
-        <div className="flex items-center gap-4">
-          <Link href="/library" className="hover:text-slate-300">
-            Community Blueprints
-          </Link>
-          <Link href="/privacy" className="hover:text-slate-300 underline">
-            Privacy Policy
-          </Link>
-        </div>
-      </footer>
-    </main>
+      }
+    >
+      <HomePlannerInner />
+    </Suspense>
   );
 }

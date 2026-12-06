@@ -1,125 +1,135 @@
-"""Deterministic safety guardrails and ROI bounds for FlowLens AI."""
+"""Deterministic spatial, coordinate-grounding, and weather guardrails."""
 
 from __future__ import annotations
 
-import re
+import math
 
-from mcp_server.schemas import ClassifiedStep, RiskLevel, WorkflowStep
+from mcp_server.schemas import (
+    GuardrailStatus,
+    PlaceCandidate,
+    ProposedStop,
+    ToolError,
+    ValidatedStop,
+    ValidateRouteSuccess,
+)
 
-# Any step matching these patterns MUST stay behind an explicit human approval gate.
-HIGH_RISK_PATTERNS = [
-    r"\brefund\b",
-    r"\bpayout\b",
-    r"\bdisburse\b",
-    r"\bbank\b",
-    r"\bwallet\b",
-    r"\btransfer\b",
-    r"\bpayment\s+approv",
-    r"\blegal\b",
-    r"\bcontract\b",
-    r"\bsignature\b",
-    r"\bprescription\b",
-    r"\bdiagnosis\b",
-    r"\bdiagnose\b",
-    r"\bmedication\b",
-    r"\bdosage\b",
-    r"\bpassword\b",
-    r"\bcredential\b",
-    r"\bdelete\s+(account|database|production)\b",
-    r"\bdispute\b",
-]
-
-MEDIUM_RISK_PATTERNS = [
-    r"\bproposal\b",
-    r"\bquote\b",
-    r"\binvoice\b",
-    r"\bchase\b",
-    r"\bnegotiate\b",
-    r"\breply\b",
-    r"\btranslate\b",
-    r"\bcustom\b",
-    r"\bextract\b",
-    r"\border\b",
-    r"\bschedule\b",
-    r"\bcomment\b",
-]
-
-SAVINGS_MULTIPLIER = {
-    RiskLevel.AUTO_FULL: 0.85,
-    RiskLevel.AI_ASSIST_REVIEW: 0.60,
-    RiskLevel.HUMAN_GATE: 0.25,  # AI only summarizes context; human still decides.
-}
+MAX_CITY_RADIUS_KM = 40.0
+LARGE_HOP_KM = 15.0
+RAIN_CAUTION_PCT = 50
 
 
-def determine_risk_level(title: str, description: str, source_tag: str = "") -> tuple[RiskLevel, str]:
-    """Classify a workflow step deterministically so high-risk actions never auto-execute."""
-    combined = f"{title} {description} {source_tag}".lower()
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Compute exact great-circle distance in kilometers between two coordinates."""
+    r = 6371.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return round(2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a)), 2)
 
-    for pattern in HIGH_RISK_PATTERNS:
-        if re.search(pattern, combined):
-            return (
-                RiskLevel.HUMAN_GATE,
-                "Safety guardrail enforced: financial, legal, medical, or sensitive approval steps require human sign-off.",
+
+def validate_route_deterministically(
+    *,
+    city_center_lat: float,
+    city_center_lng: float,
+    stops: list[ProposedStop],
+    rain_probability_day1: int = 0,
+    verified_places: list[PlaceCandidate] | None = None,
+) -> ValidateRouteSuccess | ToolError:
+    """Enforce coordinate grounding, realistic transit spacing, and weather guardrails."""
+    if len(stops) < 2:
+        return ToolError(
+            error_code="ROUTE_TOO_SHORT",
+            message="At least 2 verified stops are required to build a Trip Flow.",
+            recovery_hint="Pass 3 to 6 verified places from fetch_real_places.",
+        )
+
+    verified_by_id = {p.place_id: p for p in (verified_places or [])}
+    validated: list[ValidatedStop] = []
+    total_km = 0.0
+    total_transit_min = 0
+    caution_count = 0
+
+    for idx, stop in enumerate(stops):
+        # Snap coordinates to verified candidate if place_id matches so LLM cannot drift coords.
+        matched = verified_by_id.get(stop.place_id)
+        lat = matched.latitude if matched else stop.latitude
+        lng = matched.longitude if matched else stop.longitude
+        photo = matched.photo_url if (matched and matched.photo_url) else stop.photo_url
+
+        dist_from_city = haversine_km(city_center_lat, city_center_lng, lat, lng)
+        if dist_from_city > MAX_CITY_RADIUS_KM:
+            return ToolError(
+                error_code="COORDINATE_OUT_OF_BOUNDS",
+                message=(
+                    f"Stop '{stop.name}' is {dist_from_city} km from city center "
+                    f"(exceeds {MAX_CITY_RADIUS_KM} km safety bound)."
+                ),
+                recovery_hint="Only use verified coordinates returned by fetch_real_places.",
             )
 
-    for pattern in MEDIUM_RISK_PATTERNS:
-        if re.search(pattern, combined):
-            return (
-                RiskLevel.AI_ASSIST_REVIEW,
-                "AI prepares the structured draft or extraction; human performs a 1-click review before sending.",
-            )
+        if idx == 0:
+            hop_km = 0.0
+            transit_min = 0
+            transit_mode = "Start"
+        else:
+            prev = validated[-1]
+            hop_km = haversine_km(prev.latitude, prev.longitude, lat, lng)
+            total_km += hop_km
+            if hop_km <= 1.8:
+                transit_mode = "Walk"
+                transit_min = max(4, int(round(hop_km * 13)))
+            else:
+                transit_mode = "Cab / Transit"
+                transit_min = max(8, int(round(hop_km * 3.2)))
+            total_transit_min += transit_min
 
-    return (
-        RiskLevel.AUTO_FULL,
-        "Low-risk repetitive formatting or lookup step safe for full automation.",
-    )
+        status = GuardrailStatus.CLEAR
+        notes: list[str] = []
 
+        if hop_km > LARGE_HOP_KM:
+            status = GuardrailStatus.CAUTION
+            notes.append(f"{hop_km} km hop — allow extra transit buffer")
 
-def recommend_action_for_risk(risk_level: RiskLevel, title: str) -> str:
-    """Return concrete execution guidance matching the risk tier."""
-    if risk_level == RiskLevel.HUMAN_GATE:
-        return f"Use AI only to summarize details for '{title}', then require manual human approval."
-    if risk_level == RiskLevel.AI_ASSIST_REVIEW:
-        return f"Auto-generate a clean draft for '{title}' and confirm once before final delivery."
-    return f"Automate '{title}' end-to-end with structured validation and logging."
+        if stop.is_outdoor and stop.day == 1 and rain_probability_day1 >= RAIN_CAUTION_PCT:
+            status = GuardrailStatus.CAUTION
+            notes.append(f"{rain_probability_day1}% rain chance — carry umbrella or keep indoor backup")
 
+        if any(k in stop.name.lower() or k in stop.category.lower() for k in ("museum", "palace", "fort", "temple", "stay", "hotel")):
+            if status == GuardrailStatus.CLEAR:
+                status = GuardrailStatus.HUMAN_CHECK
+            notes.append("Verify local entry hours & tickets before arrival")
 
-def classify_steps_deterministically(
-    steps: list[WorkflowStep],
-    total_manual_hours_weekly: float,
-) -> tuple[list[ClassifiedStep], int, float]:
-    """Apply guardrails to all steps and compute bounded ROI metrics."""
-    classified: list[ClassifiedStep] = []
-    raw_saved_weekly = 0.0
+        if status == GuardrailStatus.CAUTION:
+            caution_count += 1
 
-    for step in steps:
-        risk_level, reason = determine_risk_level(step.title, step.description, step.source_tag)
-        weekly_step_hours = (step.estimated_daily_minutes * 6.0) / 60.0
-        saved = round(weekly_step_hours * SAVINGS_MULTIPLIER[risk_level], 2)
-        raw_saved_weekly += saved
-
-        classified.append(
-            ClassifiedStep(
-                step_id=step.step_id,
-                title=step.title,
-                description=step.description,
-                risk_level=risk_level,
-                guardrail_reason=reason,
-                estimated_daily_minutes=step.estimated_daily_minutes,
-                estimated_weekly_hours_saved=saved,
-                recommended_action=recommend_action_for_risk(risk_level, step.title),
+        validated.append(
+            ValidatedStop(
+                order=idx + 1,
+                place_id=stop.place_id or f"stop_{idx + 1}",
+                name=stop.name,
+                category=stop.category,
+                day=stop.day,
+                time_slot=stop.time_slot,
+                latitude=lat,
+                longitude=lng,
+                why_visit=stop.why_visit,
+                photo_url=photo,
+                is_outdoor=stop.is_outdoor,
+                distance_from_prev_km=hop_km,
+                transit_minutes=transit_min,
+                transit_mode=transit_mode,
+                guardrail_status=status,
+                guardrail_note="; ".join(notes) if notes else "Clear conditions & smooth proximity",
             )
         )
 
-    # Hard ROI invariant: saved hours can never exceed 90% of manual hours or total hours.
-    max_possible_saved = round(total_manual_hours_weekly * 0.90, 2)
-    bounded_saved = round(min(raw_saved_weekly, max_possible_saved, total_manual_hours_weekly), 2)
-
-    # Readiness score blends automation share and safe guardrail coverage.
-    auto_ratio = sum(
-        1.0 if s.risk_level == RiskLevel.AUTO_FULL else 0.65 if s.risk_level == RiskLevel.AI_ASSIST_REVIEW else 0.30
-        for s in classified
-    ) / max(len(classified), 1)
-    readiness_score = max(25, min(95, int(round(auto_ratio * 95))))
-
-    return classified, readiness_score, bounded_saved
+    score = max(55, min(98, 96 - (caution_count * 9)))
+    return ValidateRouteSuccess(
+        readiness_score=score,
+        total_distance_km=round(total_km, 2),
+        total_transit_minutes=total_transit_min,
+        caution_count=caution_count,
+        validated_stops=validated,
+    )

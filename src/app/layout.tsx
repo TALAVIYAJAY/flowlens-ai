@@ -4,9 +4,9 @@ import "./globals.css";
 import { PiProvider } from "@/components/PiProvider";
 
 export const metadata: Metadata = {
-  title: "FlowLens AI — 3-Tap AI Workflow Auditor & Automation Blueprints",
+  title: "FlowLens AI — 3D Visual City & Travel Flow Platform",
   description:
-    "AI-powered workflow bottleneck auditor, safety gate classifier, and MCP-ready automation blueprint generator for Pi Network.",
+    "Explore any city in interactive 3D with verified landmark coordinates, live Open-Meteo weather guardrails, real Wikimedia photos, autonomous MCP planning, and Pi Testnet experience passes.",
 };
 
 export default function RootLayout({

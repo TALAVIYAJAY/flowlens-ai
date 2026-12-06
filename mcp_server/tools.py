@@ -1,541 +1,714 @@
-"""Shared typed tool implementations used by both FastMCP and FastAPI."""
-
 from __future__ import annotations
 
+import asyncio
+import math
 import re
 from typing import Any
 
-from api.db import query_public_blueprints
-from mcp_server.guardrails import classify_steps_deterministically
+import httpx
+
+from api import db
+from mcp_server.guardrails import haversine_km, validate_route_deterministically
 from mcp_server.schemas import (
-    BlueprintSuccess,
-    BuildBlueprintInput,
-    ClassifiedStep,
-    ClassifyRisksInput,
-    ClassifyRisksSuccess,
-    DecomposeInput,
-    DecomposeSuccess,
-    RiskLevel,
-    RoleType,
-    SearchBlueprintsInput,
-    StepPromptItem,
+    FetchPlacesInput,
+    FetchPlacesSuccess,
+    GeocodeInput,
+    GeocodeSuccess,
+    PlaceCandidate,
+    ProposedStop,
+    SearchTripsInput,
     ToolError,
-    VolumeTier,
-    WorkflowStep,
+    ValidateRouteSuccess,
+    WeatherDay,
+    WeatherInput,
+    WeatherSuccess,
 )
 
-VOLUME_MULTIPLIER = {
-    VolumeTier.LOW_5_15: 0.7,
-    VolumeTier.MEDIUM_15_50: 1.3,
-    VolumeTier.HIGH_50_PLUS: 2.1,
-}
+USER_AGENT = "FlowLensAI/2.0 (https://useflowlens.vercel.app)"
+HTTP_TIMEOUT_SECONDS = 8.0
 
-ROLE_CATALOG: dict[str, dict[str, Any]] = {
-    RoleType.WHATSAPP_SELLER.value: {
-        "label": "WhatsApp / Social Seller",
-        "short": "Manage DMs, orders, tracking & refunds",
-        "default_columns": [
-            "Order_Date",
-            "Customer_Name",
-            "Phone_Handle",
-            "Item_SKU",
-            "Quantity",
-            "Total_Amount",
-            "Tracking_ID",
-            "Refund_Gate_Status",
-        ],
-        "tasks": [
-            {
-                "id": "price_stock_faq",
-                "label": "Replying to price & stock DMs",
-                "description": "Answering repetitive product price, size, and availability questions in chat.",
-                "base_minutes": 35.0,
-            },
-            {
-                "id": "order_sheet_entry",
-                "label": "Copying orders into Sheets / notebook",
-                "description": "Extracting customer name, address, and item details from messy messages into an order sheet.",
-                "base_minutes": 40.0,
-            },
-            {
-                "id": "tracking_updates",
-                "label": "Sending 'Where is my order?' updates",
-                "description": "Formatting courier tracking numbers and sending status replies to buyers.",
-                "base_minutes": 25.0,
-            },
-            {
-                "id": "translate_buyers",
-                "label": "Translating messages for global buyers",
-                "description": "Translating product details and delivery timelines across customer languages.",
-                "base_minutes": 20.0,
-            },
-            {
-                "id": "refund_complaints",
-                "label": "Handling refund & damaged-item disputes",
-                "description": "Reviewing damaged-item evidence and approving refund or replacement payouts.",
-                "base_minutes": 25.0,
-            },
-        ],
-    },
-    RoleType.FREELANCER.value: {
-        "label": "Freelancer / Digital Agency",
-        "short": "Proposals, call notes, invoices & contracts",
-        "default_columns": [
-            "Client_Name",
-            "Project_Scope",
-            "Task_Item",
-            "Priority",
-            "Due_Date",
-            "Invoice_Status",
-            "Contract_Approval_Gate",
-        ],
-        "tasks": [
-            {
-                "id": "custom_proposals",
-                "label": "Writing custom client proposals",
-                "description": "Drafting tailored project pitches and scope breakdowns from client briefs.",
-                "base_minutes": 40.0,
-            },
-            {
-                "id": "notes_to_tasks",
-                "label": "Turning messy call notes into tasks",
-                "description": "Formatting raw meeting notes into structured tasks, owners, and deadlines.",
-                "base_minutes": 25.0,
-            },
-            {
-                "id": "status_digests",
-                "label": "Sending weekly client progress summaries",
-                "description": "Summarizing completed tasks and upcoming milestones into clean status updates.",
-                "base_minutes": 20.0,
-            },
-            {
-                "id": "invoice_reminders",
-                "label": "Chasing overdue invoices",
-                "description": "Drafting polite payment reminder emails with invoice references.",
-                "base_minutes": 18.0,
-            },
-            {
-                "id": "contract_signoff",
-                "label": "Final contract & pricing sign-off",
-                "description": "Reviewing legal terms, scope liability, and approving final binding quotes.",
-                "base_minutes": 25.0,
-            },
-        ],
-    },
-    RoleType.CREATOR.value: {
-        "label": "Content Creator (Reels / Shorts)",
-        "short": "Hooks, scripts, captions & comment triage",
-        "default_columns": [
-            "Publish_Date",
-            "Platform",
-            "Hook_Line",
-            "Topic_Tag",
-            "Caption_Text",
-            "Status",
-            "Sponsor_Approval_Gate",
-        ],
-        "tasks": [
-            {
-                "id": "hook_ideas",
-                "label": "Brainstorming scroll-stopping hooks",
-                "description": "Formatting weekly topic ideas into short 3-second opening hooks.",
-                "base_minutes": 30.0,
-            },
-            {
-                "id": "script_repurpose",
-                "label": "Turning long notes into 30s scripts",
-                "description": "Converting raw bullet points into structured short-form shooting scripts.",
-                "base_minutes": 35.0,
-            },
-            {
-                "id": "caption_hashtags",
-                "label": "Writing multi-platform captions & tags",
-                "description": "Formatting captions for Instagram, YouTube Shorts, and X consistently.",
-                "base_minutes": 20.0,
-            },
-            {
-                "id": "comment_faq_reply",
-                "label": "Replying to repetitive follower DMs",
-                "description": "Drafting helpful replies for repeated link and tutorial requests.",
-                "base_minutes": 25.0,
-            },
-            {
-                "id": "sponsor_contract",
-                "label": "Approving sponsor contracts & payouts",
-                "description": "Reviewing brand deal deliverables, usage rights, and payment approvals.",
-                "base_minutes": 20.0,
-            },
-        ],
-    },
-    RoleType.STUDENT.value: {
-        "label": "Student / Exam Prep",
-        "short": "Lecture notes, quizzes, schedules & deadlines",
-        "default_columns": [
-            "Subject",
-            "Topic_Name",
-            "Key_Formula_Or_Fact",
-            "Confidence_Score",
-            "Next_Review_Date",
-            "Exam_Submission_Check",
-        ],
-        "tasks": [
-            {
-                "id": "clean_lecture_notes",
-                "label": "Organizing messy lecture notes",
-                "description": "Structuring raw class notes into clean topic summaries and key formulas.",
-                "base_minutes": 35.0,
-            },
-            {
-                "id": "daily_recall_quiz",
-                "label": "Making daily practice quizzes",
-                "description": "Generating active-recall flashcards and short practice questions from study material.",
-                "base_minutes": 25.0,
-            },
-            {
-                "id": "revision_schedule",
-                "label": "Planning weekly revision schedules",
-                "description": "Balancing weak topics and upcoming assignment deadlines into a daily plan.",
-                "base_minutes": 20.0,
-            },
-            {
-                "id": "scholarship_check",
-                "label": "Tracking scholarship & form deadlines",
-                "description": "Extracting eligibility checklists and document deadlines from long notices.",
-                "base_minutes": 22.0,
-            },
-        ],
-    },
-    RoleType.LOCAL_OPS.value: {
-        "label": "Local Shop / Clinic / Operations",
-        "short": "Bookings, inventory logs, vendor bills & reminders",
-        "default_columns": [
-            "Date",
-            "Visitor_Or_Vendor",
-            "Service_Or_Item",
-            "Slot_Time",
-            "Reminder_Sent",
-            "Payment_Approval_Gate",
-        ],
-        "tasks": [
-            {
-                "id": "appointment_reminders",
-                "label": "Sending appointment reminders",
-                "description": "Formatting daily booking slots and sending polite confirmation messages.",
-                "base_minutes": 25.0,
-            },
-            {
-                "id": "daily_log_summary",
-                "label": "Summarizing daily register logs",
-                "description": "Converting messy end-of-day notes into a clean tabular activity log.",
-                "base_minutes": 30.0,
-            },
-            {
-                "id": "vendor_followup",
-                "label": "Drafting vendor restock messages",
-                "description": "Preparing low-stock item lists and supplier reorder messages.",
-                "base_minutes": 20.0,
-            },
-            {
-                "id": "vendor_payout_gate",
-                "label": "Approving vendor bank payouts & bills",
-                "description": "Verifying supplier invoices and releasing final bank or wallet transfers.",
-                "base_minutes": 25.0,
-            },
-        ],
-    },
-}
+INTEREST_OPTIONS: list[str] = [
+    "Culture & Landmarks",
+    "Food & Cafes",
+    "Nature & Views",
+    "Museums & Art",
+    "Nightlife & Streets",
+    "Hidden Gems",
+]
 
-PRESET_SCENARIOS: list[dict[str, Any]] = [
+SHOWCASE_CITIES: list[dict[str, Any]] = [
     {
-        "id": "preset_whatsapp_shop",
-        "label": "WhatsApp Clothing Seller",
-        "role": RoleType.WHATSAPP_SELLER.value,
-        "selected_tasks": ["price_stock_faq", "order_sheet_entry", "tracking_updates", "refund_complaints"],
-        "volume_tier": VolumeTier.MEDIUM_15_50.value,
-        "tools_used": ["WhatsApp", "Google Sheets", "Instagram"],
-        "custom_note": "",
+        "id": "jaipur-heritage",
+        "label": "Jaipur in 3D",
+        "city": "Jaipur",
+        "country": "India",
+        "days": 2,
+        "interests": ["Culture & Landmarks", "Food & Cafes", "Hidden Gems"],
+        "subtitle": "Pink City forts, stepwells & bazaar chai route",
+        "badge": "Heritage Flow",
     },
     {
-        "id": "preset_freelancer",
-        "label": "Freelance Developer",
-        "role": RoleType.FREELANCER.value,
-        "selected_tasks": ["custom_proposals", "notes_to_tasks", "invoice_reminders", "contract_signoff"],
-        "volume_tier": VolumeTier.LOW_5_15.value,
-        "tools_used": ["Email", "Notion", "Google Docs"],
-        "custom_note": "",
+        "id": "tokyo-skyline",
+        "label": "Tokyo Skyline",
+        "city": "Tokyo",
+        "country": "Japan",
+        "days": 2,
+        "interests": ["Nightlife & Streets", "Food & Cafes", "Nature & Views"],
+        "subtitle": "Shrines, neon alleys & rooftop observation flow",
+        "badge": "Urban Lens",
     },
     {
-        "id": "preset_creator",
-        "label": "Short-Form Creator",
-        "role": RoleType.CREATOR.value,
-        "selected_tasks": ["hook_ideas", "script_repurpose", "caption_hashtags", "comment_faq_reply"],
-        "volume_tier": VolumeTier.MEDIUM_15_50.value,
-        "tools_used": ["Notes", "Instagram", "YouTube Studio"],
-        "custom_note": "",
+        "id": "dubai-creek",
+        "label": "Dubai Creek & Frame",
+        "city": "Dubai",
+        "country": "UAE",
+        "days": 2,
+        "interests": ["Culture & Landmarks", "Nature & Views", "Nightlife & Streets"],
+        "subtitle": "Old creek abra boats, souks & modern skyline",
+        "badge": "Contrast Tour",
     },
     {
-        "id": "preset_student",
-        "label": "Exam & Scholarship Prep",
-        "role": RoleType.STUDENT.value,
-        "selected_tasks": ["clean_lecture_notes", "daily_recall_quiz", "revision_schedule", "scholarship_check"],
-        "volume_tier": VolumeTier.LOW_5_15.value,
-        "tools_used": ["PDF / Notes", "Google Calendar", "Google Sheets"],
-        "custom_note": "",
+        "id": "paris-seine",
+        "label": "Paris Left Bank",
+        "city": "Paris",
+        "country": "France",
+        "days": 2,
+        "interests": ["Museums & Art", "Food & Cafes", "Culture & Landmarks"],
+        "subtitle": "Riverside museums, bookshops & cafe terraces",
+        "badge": "Art Walk",
     },
 ]
 
-TOOL_OPTIONS = [
-    "WhatsApp",
-    "Google Sheets",
-    "Instagram",
-    "Email",
-    "Notion",
-    "Paper Notebook",
-    "Google Calendar",
-    "Telegram",
-]
-
-
-def _split_custom_note(custom_note: str) -> list[str]:
-    """Extract clean clause fragments from optional user text."""
-    cleaned = custom_note.strip()
-    if not cleaned:
-        return []
-    parts = [
-        p.strip(" -•\t\r\n")
-        for p in re.split(r"[,\n;]+|\bthen\b|\band\s+(?:also\s+)?", cleaned, flags=re.IGNORECASE)
-    ]
-    return [p for p in parts if len(p) >= 6]
-
-
-def decompose_workflow_tool(payload: DecomposeInput) -> DecomposeSuccess | ToolError:
-    """Validate and decompose 3-tap inputs and optional text into discrete workflow steps."""
-    role_meta = ROLE_CATALOG.get(payload.role.value)
-    if not role_meta:
-        return ToolError(
-            error_code="UNSUPPORTED_ROLE",
-            message=f"Role '{payload.role.value}' is not supported.",
-            recovery_hint="Choose one of: whatsapp_seller, freelancer, creator, student, local_ops.",
-        )
-
-    task_lookup = {t["id"]: t for t in role_meta["tasks"]}
-    multiplier = VOLUME_MULTIPLIER[payload.volume_tier]
-    steps: list[WorkflowStep] = []
-
-    for idx, raw_task in enumerate(payload.selected_tasks, start=1):
-        task_def = task_lookup.get(raw_task)
-        if task_def:
-            steps.append(
-                WorkflowStep(
-                    step_id=f"step_{idx}",
-                    title=task_def["label"],
-                    description=task_def["description"],
-                    estimated_daily_minutes=round(task_def["base_minutes"] * multiplier, 1),
-                    source_tag=task_def["id"],
-                )
-            )
-        elif len(raw_task.strip()) >= 5:
-            steps.append(
-                WorkflowStep(
-                    step_id=f"step_{idx}",
-                    title=raw_task.strip()[:80],
-                    description=f"Manual workflow task: {raw_task.strip()}",
-                    estimated_daily_minutes=round(22.0 * multiplier, 1),
-                    source_tag="custom_chip",
-                )
-            )
-
-    for fragment in _split_custom_note(payload.custom_note):
-        next_idx = len(steps) + 1
-        steps.append(
-            WorkflowStep(
-                step_id=f"step_{next_idx}",
-                title=fragment[:75].capitalize(),
-                description=fragment,
-                estimated_daily_minutes=round(20.0 * multiplier, 1),
-                source_tag="custom_note",
-            )
-        )
-
-    if len(steps) < 2:
-        return ToolError(
-            error_code="WORKFLOW_TOO_VAGUE",
-            message="At least 2 concrete workflow tasks or steps are required to run an accurate audit.",
-            recovery_hint=(
-                "Select at least 2 task chips in Tap 2, or describe 2 distinct manual steps "
-                "separated by commas in custom_note."
-            ),
-        )
-
-    total_weekly = round(sum((s.estimated_daily_minutes * 6.0) / 60.0 for s in steps), 2)
-    tools = [t.strip() for t in payload.tools_used if t.strip()] or ["Manual Notes"]
-    workflow_title = f"{role_meta['label']} ({len(steps)} Steps)"
-
-    return DecomposeSuccess(
-        role=payload.role,
-        workflow_title=workflow_title,
-        volume_tier=payload.volume_tier,
-        daily_multiplier=multiplier,
-        total_manual_hours_weekly=total_weekly,
-        tools_used=tools,
-        steps=steps,
-    )
-
-
-def classify_step_risks_tool(payload: ClassifyRisksInput) -> ClassifyRisksSuccess | ToolError:
-    """Apply deterministic safety guardrails and compute bounded ROI metrics."""
-    if not payload.steps:
-        return ToolError(
-            error_code="EMPTY_STEPS",
-            message="No workflow steps were provided for risk classification.",
-            recovery_hint="Call decompose_workflow first and pass its returned steps.",
-        )
-
-    classified, readiness_score, hours_saved = classify_steps_deterministically(
-        payload.steps, payload.total_manual_hours_weekly
-    )
-
-    return ClassifyRisksSuccess(
-        readiness_score=readiness_score,
-        total_manual_hours_weekly=payload.total_manual_hours_weekly,
-        hours_saved_weekly=hours_saved,
-        auto_full_count=sum(1 for s in classified if s.risk_level == RiskLevel.AUTO_FULL),
-        ai_assist_count=sum(1 for s in classified if s.risk_level == RiskLevel.AI_ASSIST_REVIEW),
-        human_gate_count=sum(1 for s in classified if s.risk_level == RiskLevel.HUMAN_GATE),
-        classified_steps=classified,
-    )
-
-
-def _prompt_for_step(step: ClassifiedStep, tools_used: list[str], columns: list[str]) -> str:
-    """Build a crisp, immediately usable prompt tailored to the step's safety tier."""
-    tools_str = ", ".join(tools_used)
-    cols_str = ", ".join(columns)
-
-    if step.risk_level == RiskLevel.HUMAN_GATE:
-        return (
-            f"You are an operations assistant for a workflow using {tools_str}. "
-            f"Summarize the incoming request for '{step.title}' into JSON with fields: "
-            f"summary, risk_flags, recommended_action. NEVER approve payouts, refunds, or final sign-off automatically; "
-            f"always output status='NEEDS_HUMAN_APPROVAL'."
-        )
-    if step.risk_level == RiskLevel.AI_ASSIST_REVIEW:
-        return (
-            f"Read this messy message from {tools_str} related to '{step.title}'. "
-            f"Extract clean structured fields matching [{cols_str}] and draft a polite 3-sentence response "
-            f"ready for a human to review and send."
-        )
-    return (
-        f"Convert this routine input from {tools_str} for '{step.title}' into clean JSON matching "
-        f"columns [{cols_str}]. Keep formatting concise, accurate, and ready for direct logging."
-    )
-
-
-def _build_n8n_json(workflow_title: str, classified_steps: list[ClassifiedStep]) -> dict[str, Any]:
-    """Generate a clean, importable n8n-compatible workflow JSON blueprint."""
-    nodes: list[dict[str, Any]] = [
+CURATED_EXPERIENCES: dict[str, list[dict[str, Any]]] = {
+    "jaipur": [
         {
-            "id": "trigger_1",
-            "name": "Incoming Request Webhook",
-            "type": "n8n-nodes-base.webhook",
-            "typeVersion": 2,
-            "position": [120, 240],
-            "parameters": {"httpMethod": "POST", "path": "flowlens-intake"},
-        }
+            "id": "jpr-heritage-pass",
+            "title": "Pink City Heritage & Stepwell Audio Pass",
+            "provider": "FlowLens Verified Partner (Testnet Demo)",
+            "duration": "3 hrs",
+            "price_pi": 0.05,
+            "highlights": "Includes Amber stepwell entry guide + artisan chai stop",
+        },
+        {
+            "id": "jpr-bazaar-walk",
+            "title": "Johari & Bapu Bazaar Street Food Lens Walk",
+            "provider": "Jaipur Guild Collective (Testnet Demo)",
+            "duration": "2.5 hrs",
+            "price_pi": 0.05,
+            "highlights": "Guided courtyard tasting + sunset rooftop viewpoint",
+        },
+    ],
+    "tokyo": [
+        {
+            "id": "tyo-shibuya-pass",
+            "title": "Asakusa Dawn & Shibuya Skyline Flow Pass",
+            "provider": "Tokyo Lens Guides (Testnet Demo)",
+            "duration": "3 hrs",
+            "price_pi": 0.05,
+            "highlights": "Priority observation slot + alley izakaya tasting map",
+        },
+        {
+            "id": "tyo-museum-pass",
+            "title": "Ueno Culture & Tea Pavilion Priority Pass",
+            "provider": "Edo Heritage Circle (Testnet Demo)",
+            "duration": "2.5 hrs",
+            "price_pi": 0.05,
+            "highlights": "Timed pavilion entry + matcha ceremony slot",
+        },
+    ],
+    "dubai": [
+        {
+            "id": "dxb-creek-pass",
+            "title": "Al Fahidi Heritage & Abra Sunset Crossing Pass",
+            "provider": "Creek Culture Co. (Testnet Demo)",
+            "duration": "3 hrs",
+            "price_pi": 0.05,
+            "highlights": "Museum courtyard entry + reserved creek boat crossing",
+        },
+        {
+            "id": "dxb-frame-pass",
+            "title": "Dubai Frame & Downtown Fountain View Pass",
+            "provider": "Skyline Lens Pass (Testnet Demo)",
+            "duration": "2 hrs",
+            "price_pi": 0.05,
+            "highlights": "Timed skybridge window + waterfront promenade guide",
+        },
+    ],
+    "paris": [
+        {
+            "id": "par-seine-pass",
+            "title": "Left Bank Art & Seine River Cruiser Pass",
+            "provider": "Rive Gauche Guides (Testnet Demo)",
+            "duration": "3 hrs",
+            "price_pi": 0.05,
+            "highlights": "Timed museum window + golden-hour Seine boarding",
+        },
+        {
+            "id": "par-marais-pass",
+            "title": "Le Marais Courtyard & Patisserie Lens Walk",
+            "provider": "Paris Taste Lab (Testnet Demo)",
+            "duration": "2.5 hrs",
+            "price_pi": 0.05,
+            "highlights": "Small-group artisan bakery route + hidden square map",
+        },
+    ],
+}
+
+WMO_WEATHER_LABELS: dict[int, str] = {
+    0: "Clear sky",
+    1: "Mainly clear",
+    2: "Partly cloudy",
+    3: "Overcast",
+    45: "Foggy",
+    48: "Depositing rime fog",
+    51: "Light drizzle",
+    53: "Moderate drizzle",
+    55: "Dense drizzle",
+    61: "Slight rain",
+    63: "Moderate rain",
+    65: "Heavy rain",
+    71: "Slight snow",
+    73: "Moderate snow",
+    75: "Heavy snow",
+    80: "Rain showers",
+    81: "Moderate showers",
+    82: "Violent showers",
+    95: "Thunderstorm",
+}
+
+OUTDOOR_KEYWORDS = (
+    "park",
+    "garden",
+    "fort",
+    "square",
+    "plaza",
+    "beach",
+    "bridge",
+    "hill",
+    "viewpoint",
+    "lake",
+    "river",
+    "tower",
+    "monument",
+    "stepwell",
+    "market",
+    "bazaar",
+    "street",
+    "creek",
+    "promenade",
+)
+
+INDOOR_KEYWORDS = (
+    "museum",
+    "gallery",
+    "cafe",
+    "coffee",
+    "restaurant",
+    "library",
+    "mall",
+    "aquarium",
+    "observatory",
+    "theatre",
+    "theater",
+    "opera",
+)
+
+
+def _slugify(value: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9]+", "-", (value or "").lower()).strip("-")
+    return cleaned or "unknown"
+
+
+def _infer_is_outdoor(name: str, category: str, summary: str) -> bool:
+    blob = f"{name} {category} {summary}".lower()
+    if any(word in blob for word in INDOOR_KEYWORDS):
+        return False
+    if any(word in blob for word in OUTDOOR_KEYWORDS):
+        return True
+    return True
+
+
+def _infer_category(name: str, summary: str, osm_value: str | None = None) -> str:
+    if osm_value:
+        val = osm_value.replace("_", " ").strip().title()
+        if val and val.lower() not in {"yes", "attraction", "tourism"}:
+            return val
+    blob = f"{name} {summary}".lower()
+    if any(k in blob for k in ("museum", "gallery", "exhibition")):
+        return "Museum & Art"
+    if any(k in blob for k in ("fort", "palace", "castle", "monument", "temple", "shrine", "mosque", "cathedral")):
+        return "Landmark & Heritage"
+    if any(k in blob for k in ("park", "garden", "lake", "river", "mountain", "beach")):
+        return "Nature & Viewpoint"
+    if any(k in blob for k in ("market", "bazaar", "cafe", "restaurant", "street", "square")):
+        return "Food & Street Life"
+    return "City Landmark"
+
+
+def _interest_score(place: PlaceCandidate, interests: list[str]) -> float:
+    score = 0.0
+    if place.photo_url:
+        score += 3.0
+    if place.source == "wikipedia":
+        score += 2.0
+    blob = f"{place.name} {place.category} {place.summary}".lower()
+    for interest in interests:
+        tokens = [tok for tok in re.split(r"[^a-z]+", interest.lower()) if len(tok) > 2]
+        if any(tok in blob for tok in tokens):
+            score += 2.5
+        if "food" in interest.lower() and any(w in blob for w in ("market", "bazaar", "cafe", "food", "restaurant", "bakery")):
+            score += 2.0
+        if "museum" in interest.lower() and any(w in blob for w in ("museum", "gallery", "palace", "art")):
+            score += 2.0
+        if "nature" in interest.lower() and any(w in blob for w in ("park", "garden", "lake", "creek", "hill", "view")):
+            score += 2.0
+        if "nightlife" in interest.lower() and any(w in blob for w in ("square", "tower", "street", "crossing", "bridge", "marina")):
+            score += 2.0
+    return score
+
+
+def get_curated_passes_for_city(city_name: str) -> list[dict[str, Any]]:
+    slug = _slugify(city_name)
+    for key, items in CURATED_EXPERIENCES.items():
+        if key in slug:
+            return items
+    display_city = city_name.strip() or "City"
+    return [
+        {
+            "id": f"{slug}-lens-pass",
+            "title": f"{display_city} 3D Highlights & Local Guide Pass",
+            "provider": "FlowLens Verified Partner (Testnet Demo)",
+            "duration": "3 hrs",
+            "price_pi": 0.05,
+            "highlights": f"Curated walking map & local tea stop in {display_city}",
+        },
+        {
+            "id": f"{slug}-food-walk",
+            "title": f"{display_city} Neighborhood Taste & Photo Lens Pass",
+            "provider": "Local Guild Collective (Testnet Demo)",
+            "duration": "2.5 hrs",
+            "price_pi": 0.05,
+            "highlights": "Evening viewpoint route with artisan food tasting",
+        },
     ]
-    connections: dict[str, Any] = {}
-    prev_name = "Incoming Request Webhook"
 
-    for idx, step in enumerate(classified_steps, start=1):
-        node_name = f"Step {idx}: {step.title[:28]}"
-        is_human_gate = step.risk_level == RiskLevel.HUMAN_GATE
-        node_type = (
-            "n8n-nodes-base.wait"
-            if is_human_gate
-            else "@n8n/n8n-nodes-langchain.chainLlm"
-        )
-        nodes.append(
-            {
-                "id": f"node_{idx}",
-                "name": node_name,
-                "type": node_type,
-                "typeVersion": 1,
-                "position": [120 + idx * 260, 240],
-                "notes": f"Risk={step.risk_level.value} | {step.recommended_action}",
-            }
-        )
-        connections[prev_name] = {"main": [[{"node": node_name, "type": "main", "index": 0}]]}
-        prev_name = node_name
 
+async def geocode_destination_async(city_query: str) -> GeocodeSuccess | ToolError:
+    parsed = GeocodeInput(city_query=city_query)
+    cleaned = parsed.city_query.strip()
+    cache_key = f"geo:{_slugify(cleaned)}"
+    cached = db.get_cached_city_data(cache_key, max_age_hours=24)
+    if cached and cached.get("ok"):
+        return GeocodeSuccess(**cached)
+
+    # Handle obvious prompt-injection or gibberish early via clean query check
+    if len(cleaned) < 2 or len(cleaned) > 80:
+        return ToolError(
+            error_code="DESTINATION_NOT_FOUND",
+            message=f"Destination query '{cleaned}' is invalid.",
+            recovery_hint="Provide a real city name such as Jaipur, Tokyo, Dubai, or Paris.",
+        )
+
+    url = "https://geocoding-api.open-meteo.com/v1/search"
+    params = {"name": cleaned, "count": 5, "language": "en", "format": "json"}
+    try:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS, headers={"User-Agent": USER_AGENT}) as client:
+            resp = await client.get(url, params=params)
+            resp.raise_for_status()
+            data = resp.json()
+    except Exception as exc:
+        return ToolError(
+            error_code="GEOCODING_UPSTREAM_ERROR",
+            message=f"Could not reach geocoding service: {exc}",
+            recovery_hint="Retry with a simpler city name or use one of the preset showcase cities.",
+        )
+
+    results = data.get("results") or []
+    if not results:
+        return ToolError(
+            error_code="DESTINATION_NOT_FOUND",
+            message=f"No city matched '{cleaned}'.",
+            recovery_hint="Try the standard English spelling of the city or a major nearby city.",
+        )
+
+    top = results[0]
+    result = GeocodeSuccess(
+        name=str(top.get("name") or cleaned),
+        country=str(top.get("country") or top.get("admin1") or "Global"),
+        latitude=float(top["latitude"]),
+        longitude=float(top["longitude"]),
+        timezone=str(top.get("timezone") or "UTC"),
+    )
+    db.set_cached_city_data(cache_key, result.model_dump())
+    return result
+
+
+async def _fetch_wikipedia_places(
+    client: httpx.AsyncClient,
+    latitude: float,
+    longitude: float,
+) -> list[PlaceCandidate]:
+    url = "https://en.wikipedia.org/w/api.php"
+    params = {
+        "action": "query",
+        "generator": "geosearch",
+        "ggscoord": f"{latitude}|{longitude}",
+        "ggsradius": 10000,
+        "ggslimit": 20,
+        "prop": "pageimages|coordinates|extracts",
+        "pithumbsize": 900,
+        "exintro": 1,
+        "explaintext": 1,
+        "exsentences": 2,
+        "format": "json",
+    }
+    try:
+        resp = await client.get(url, params=params)
+        resp.raise_for_status()
+        payload = resp.json()
+    except Exception:
+        return []
+
+    pages = (payload.get("query") or {}).get("pages") or {}
+    candidates: list[PlaceCandidate] = []
+    for page in pages.values():
+        title = str(page.get("title") or "").strip()
+        coords = (page.get("coordinates") or [{}])[0]
+        lat = coords.get("lat")
+        lon = coords.get("lon")
+        if not title or lat is None or lon is None:
+            continue
+        summary = str(page.get("extract") or "").strip()
+        if not summary:
+            summary = f"Notable landmark near {title} verified via Wikipedia GeoSearch."
+        thumb = (page.get("thumbnail") or {}).get("source")
+        category = _infer_category(title, summary)
+        candidates.append(
+            PlaceCandidate(
+                place_id=f"wiki-{page.get('pageid', _slugify(title))}",
+                name=title,
+                category=category,
+                latitude=float(lat),
+                longitude=float(lon),
+                summary=summary[:260],
+                photo_url=str(thumb) if thumb else None,
+                source="wikipedia",
+                is_outdoor=_infer_is_outdoor(title, category, summary),
+            )
+        )
+    return candidates
+
+
+async def _fetch_photon_places(
+    client: httpx.AsyncClient,
+    city_name: str,
+    latitude: float,
+    longitude: float,
+    interests: list[str],
+) -> list[PlaceCandidate]:
+    query_term = "tourist attraction landmark"
+    if interests:
+        first = interests[0].lower()
+        if "food" in first:
+            query_term = "market cafe food street"
+        elif "museum" in first:
+            query_term = "museum art gallery"
+        elif "nature" in first:
+            query_term = "park garden viewpoint"
+    url = "https://photon.komoot.io/api/"
+    params = {
+        "q": f"{city_name} {query_term}",
+        "lat": round(latitude, 4),
+        "lon": round(longitude, 4),
+        "limit": 12,
+    }
+    try:
+        resp = await client.get(url, params=params)
+        resp.raise_for_status()
+        payload = resp.json()
+    except Exception:
+        return []
+
+    features = payload.get("features") or []
+    candidates: list[PlaceCandidate] = []
+    for idx, feat in enumerate(features):
+        props = feat.get("properties") or {}
+        coords = (feat.get("geometry") or {}).get("coordinates") or []
+        if len(coords) < 2:
+            continue
+        lon, lat = float(coords[0]), float(coords[1])
+        if haversine_km(latitude, longitude, lat, lon) > 30.0:
+            continue
+        name = str(props.get("name") or "").strip()
+        if not name or name.lower() == city_name.strip().lower():
+            continue
+        osm_value = str(props.get("osm_value") or "")
+        district = str(props.get("district") or props.get("suburb") or props.get("street") or "").strip()
+        category = _infer_category(name, district, osm_value)
+        summary = f"{category} in {district}, {city_name}." if district else f"{category} in {city_name} verified via OpenStreetMap."
+        candidates.append(
+            PlaceCandidate(
+                place_id=f"osm-{props.get('osm_id', idx)}-{_slugify(name)[:18]}",
+                name=name,
+                category=category,
+                latitude=lat,
+                longitude=lon,
+                summary=summary,
+                photo_url=None,
+                source="photon_osm",
+                is_outdoor=_infer_is_outdoor(name, category, summary),
+            )
+        )
+    return candidates
+
+
+async def fetch_real_places_async(
+    city_name: str,
+    latitude: float,
+    longitude: float,
+    interests: list[str] | None = None,
+    limit: int = 10,
+) -> FetchPlacesSuccess | ToolError:
+    parsed = FetchPlacesInput(
+        city_name=city_name,
+        latitude=latitude,
+        longitude=longitude,
+        interests=interests or [],
+        limit=limit,
+    )
+    interest_key = "-".join(_slugify(i) for i in sorted(parsed.interests)) or "general"
+    cache_key = f"places:{_slugify(parsed.city_name)}:{parsed.latitude:.2f}:{parsed.longitude:.2f}:{interest_key}:{parsed.limit}"
+    cached = db.get_cached_city_data(cache_key, max_age_hours=12)
+    if cached and cached.get("ok"):
+        return FetchPlacesSuccess(**cached)
+
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS, headers={"User-Agent": USER_AGENT}) as client:
+        wiki_places, photon_places = await asyncio.gather(
+            _fetch_wikipedia_places(client, parsed.latitude, parsed.longitude),
+            _fetch_photon_places(client, parsed.city_name, parsed.latitude, parsed.longitude, parsed.interests),
+        )
+
+    merged: list[PlaceCandidate] = []
+    seen_names: set[str] = set()
+    for candidate in wiki_places + photon_places:
+        norm = re.sub(r"[^a-z0-9]", "", candidate.name.lower())
+        if not norm or norm in seen_names:
+            continue
+        # Skip duplicates closer than 120m to an already chosen spot
+        too_close = any(
+            haversine_km(candidate.latitude, candidate.longitude, existing.latitude, existing.longitude) < 0.12
+            for existing in merged
+        )
+        if too_close:
+            continue
+        seen_names.add(norm)
+        merged.append(candidate)
+
+    if not merged:
+        return ToolError(
+            error_code="PLACES_NOT_FOUND",
+            message=f"No verified landmark coordinates found near {parsed.city_name}.",
+            recovery_hint="Try broadening interests or selecting a nearby major city.",
+        )
+
+    merged.sort(key=lambda item: _interest_score(item, parsed.interests), reverse=True)
+    selected = merged[: parsed.limit]
+    result = FetchPlacesSuccess(city_name=parsed.city_name, places=selected)
+    db.set_cached_city_data(cache_key, result.model_dump())
+    return result
+
+
+async def get_live_weather_async(latitude: float, longitude: float, days: int = 3) -> WeatherSuccess | ToolError:
+    parsed = WeatherInput(latitude=latitude, longitude=longitude, days=days)
+    cache_key = f"weather:{parsed.latitude:.2f}:{parsed.longitude:.2f}:{parsed.days}"
+    cached = db.get_cached_city_data(cache_key, max_age_hours=2)
+    if cached and cached.get("ok"):
+        return WeatherSuccess(**cached)
+
+    url = "https://api.open-meteo.com/v1/forecast"
+    params = {
+        "latitude": parsed.latitude,
+        "longitude": parsed.longitude,
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+        "forecast_days": parsed.days,
+        "timezone": "auto",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS, headers={"User-Agent": USER_AGENT}) as client:
+            resp = await client.get(url, params=params)
+            resp.raise_for_status()
+            payload = resp.json()
+    except Exception as exc:
+        return ToolError(
+            error_code="WEATHER_UPSTREAM_ERROR",
+            message=f"Live weather lookup failed: {exc}",
+            recovery_hint="Proceed with indoor/outdoor mix and verify forecast locally.",
+        )
+
+    daily = payload.get("daily") or {}
+    dates = daily.get("time") or []
+    codes = daily.get("weather_code") or []
+    t_max = daily.get("temperature_2m_max") or []
+    t_min = daily.get("temperature_2m_min") or []
+    rain = daily.get("precipitation_probability_max") or []
+
+    forecast: list[WeatherDay] = []
+    for idx, dt in enumerate(dates):
+        code = int(codes[idx]) if idx < len(codes) and codes[idx] is not None else 0
+        rain_pct = int(rain[idx]) if idx < len(rain) and rain[idx] is not None else 0
+        tmax_val = float(t_max[idx]) if idx < len(t_max) and t_max[idx] is not None else 25.0
+        tmin_val = float(t_min[idx]) if idx < len(t_min) and t_min[idx] is not None else 18.0
+        forecast.append(
+            WeatherDay(
+                date=str(dt),
+                temp_max_c=round(tmax_val, 1),
+                temp_min_c=round(tmin_val, 1),
+                rain_probability=rain_pct,
+                condition=WMO_WEATHER_LABELS.get(code, "Variable clouds"),
+            )
+        )
+
+    if not forecast:
+        return ToolError(
+            error_code="WEATHER_EMPTY",
+            message="Open-Meteo returned empty forecast rows.",
+            recovery_hint="Retry with rounded coordinates.",
+        )
+
+    day1 = forecast[0]
+    summary = (
+        f"Day 1 ({day1.date}): {day1.condition}, "
+        f"{math.floor(day1.temp_min_c)}–{math.ceil(day1.temp_max_c)}°C, "
+        f"{day1.rain_probability}% rain probability."
+    )
+    result = WeatherSuccess(days=forecast, summary=summary)
+    db.set_cached_city_data(cache_key, result.model_dump())
+    return result
+
+
+def validate_route_flow_tool(
+    city_center_lat: float,
+    city_center_lng: float,
+    stops: list[dict[str, Any]],
+    rain_probability_day1: int = 0,
+    verified_places: list[PlaceCandidate] | None = None,
+) -> ValidateRouteSuccess | ToolError:
+    parsed_stops = [ProposedStop(**stop) if isinstance(stop, dict) else stop for stop in stops]
+    return validate_route_deterministically(
+        city_center_lat=city_center_lat,
+        city_center_lng=city_center_lng,
+        stops=parsed_stops,
+        rain_probability_day1=rain_probability_day1,
+        verified_places=verified_places,
+    )
+
+
+def search_community_trips_tool(query: str = "", limit: int = 8) -> dict[str, Any]:
+    parsed = SearchTripsInput(query=query, limit=limit)
+    items = db.query_public_trips(query=parsed.query, limit=parsed.limit)
     return {
-        "name": f"FlowLens — {workflow_title}",
-        "nodes": nodes,
-        "connections": connections,
-        "active": False,
-        "meta": {"generated_by": "FlowLens AI MCP"},
+        "ok": True,
+        "count": len(items),
+        "trips": items,
     }
 
 
-def build_automation_blueprint_tool(payload: BuildBlueprintInput) -> BlueprintSuccess | ToolError:
-    """Generate sheet columns, copy-paste prompts, n8n JSON, and SOP Markdown."""
-    role_meta = ROLE_CATALOG.get(payload.role.value)
-    if not role_meta:
-        return ToolError(
-            error_code="UNSUPPORTED_ROLE",
-            message=f"Role '{payload.role.value}' is unknown.",
-            recovery_hint="Pass a valid RoleType value.",
-        )
-
-    columns = list(role_meta["default_columns"])
-    step_prompts = [
-        StepPromptItem(
-            step_id=step.step_id,
-            step_title=step.title,
-            risk_level=step.risk_level,
-            prompt_text=_prompt_for_step(step, payload.tools_used, columns),
-        )
-        for step in payload.classified_steps
-    ]
-
-    n8n_json = _build_n8n_json(payload.workflow_title, payload.classified_steps)
-
-    sop_lines = [
-        f"# Automation SOP: {payload.workflow_title}",
-        f"**Tools Connected:** {', '.join(payload.tools_used) or 'Standard Tools'}",
-        "",
-        "## 1. Tracking Sheet Columns",
-        "`" + " | ".join(columns) + "`",
-        "",
-        "## 2. Step-by-Step Safety Execution Plan",
-    ]
-    for idx, step in enumerate(payload.classified_steps, start=1):
-        sop_lines.append(
-            f"{idx}. **[{step.risk_level.value}] {step.title}** (~{step.estimated_weekly_hours_saved} hrs/wk saved) — {step.recommended_action}"
-        )
-
-    return BlueprintSuccess(
-        sheet_columns=columns,
-        step_prompts=step_prompts,
-        n8n_workflow_json=n8n_json,
-        markdown_sop="\n".join(sop_lines),
-    )
-
-
-def search_community_blueprints_tool(payload: SearchBlueprintsInput) -> dict[str, Any]:
-    """Query public community blueprints safely with recoverable fallback if DB is unreachable."""
+def _run_sync(coro: Any) -> Any:
     try:
-        items = query_public_blueprints(
-            role=payload.role,
-            query=payload.query,
-            limit=payload.limit,
-        )
-        return {
-            "ok": True,
-            "count": len(items),
-            "blueprints": items,
-        }
-    except Exception as exc:
-        return ToolError(
-            error_code="BLUEPRINT_SEARCH_UNAVAILABLE",
-            message=f"Could not query community blueprints: {exc}",
-            recovery_hint="Check DATABASE_URL configuration or retry with role='all'.",
-        ).model_dump()
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    import concurrent.futures
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+def geocode_destination_tool(city_query: str) -> GeocodeSuccess | ToolError:
+    return _run_sync(geocode_destination_async(city_query))
+
+
+def fetch_real_places_tool(
+    city_name: str,
+    latitude: float,
+    longitude: float,
+    interests: list[str] | None = None,
+    limit: int = 10,
+) -> FetchPlacesSuccess | ToolError:
+    return _run_sync(fetch_real_places_async(city_name, latitude, longitude, interests, limit))
+
+
+def get_live_weather_tool(latitude: float, longitude: float, days: int = 3) -> WeatherSuccess | ToolError:
+    return _run_sync(get_live_weather_async(latitude, longitude, days))
+
+
+MCP_TOOL_REGISTRY: list[dict[str, Any]] = [
+    {
+        "name": "geocode_destination",
+        "description": "Resolve a city query into verified latitude, longitude, country, and timezone using Open-Meteo Geocoding.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "city_query": {"type": "string", "description": "Destination city name, e.g. 'Jaipur' or 'Tokyo'."}
+            },
+            "required": ["city_query"],
+        },
+    },
+    {
+        "name": "fetch_real_places",
+        "description": "Fetch verified landmarks, neighborhoods, coordinates, summaries, and real Wikipedia photo URLs near a city.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "city_name": {"type": "string"},
+                "latitude": {"type": "number"},
+                "longitude": {"type": "number"},
+                "interests": {"type": "array", "items": {"type": "string"}},
+                "limit": {"type": "integer", "default": 10},
+            },
+            "required": ["city_name", "latitude", "longitude"],
+        },
+    },
+    {
+        "name": "get_live_weather",
+        "description": "Retrieve multi-day live weather forecast and precipitation probabilities from Open-Meteo.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "latitude": {"type": "number"},
+                "longitude": {"type": "number"},
+                "days": {"type": "integer", "default": 3},
+            },
+            "required": ["latitude", "longitude"],
+        },
+    },
+    {
+        "name": "validate_route_flow",
+        "description": "Run deterministic Haversine distance, city radius, rain-outdoor, and coordinate-snapping guardrails on ordered trip stops.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "city_center_lat": {"type": "number"},
+                "city_center_lng": {"type": "number"},
+                "rain_probability_day1": {"type": "integer", "default": 0},
+                "stops": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "Ordered stops with place_id, name, category, day, time_slot, latitude, longitude, why_visit.",
+                },
+            },
+            "required": ["city_center_lat", "city_center_lng", "stops"],
+        },
+    },
+    {
+        "name": "search_community_trips",
+        "description": "Search published 3D community trips stored in PostgreSQL.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "default": ""},
+                "limit": {"type": "integer", "default": 8},
+            },
+        },
+    },
+]

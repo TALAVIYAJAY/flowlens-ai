@@ -1,82 +1,42 @@
-# FlowLens AI
+# FlowLens AI — 3D Visual City & Travel Flow Platform (MCP + Pi Network)
 
-**3-Tap AI Workflow Bottleneck Auditor, Safety Gate Classifier & Automation Blueprint Platform (MCP-First).**
+Live App: https://useflowlens.vercel.app
 
-Live Demo: **[https://useflowlens.vercel.app](https://useflowlens.vercel.app)**
-
-FlowLens AI helps everyday sellers, freelancers, creators, students, and local operations teams turn repetitive manual routines into safe, ready-to-run automation blueprints in 3 taps—without requiring typing on mobile inside Pi Browser. Every core capability ships **MCP-first** with typed Pydantic tools, recoverable error hints, deterministic safety guardrails, and a 20-case evaluation suite.
+FlowLens AI lets travelers explore any city as an interactive **3D building fly-through** backed by a **real autonomous Gemini + Model Context Protocol (MCP) tool-calling pipeline**, live **Open-Meteo** geocoding and weather forecasts, real **Wikipedia GeoSearch** landmark photography (via direct URLs — zero binary image storage), **Photon OpenStreetMap** discovery, deterministic spatial guardrails, and **Pi Network Testnet Experience Passes**.
 
 ---
 
 ## Key Features
 
-- **Zero-Typing 3-Tap Configurator + 4 Instant Presets:** Pick your role, tap painful tasks, choose volume & tools (plus an optional custom workflow note).
-- **Deterministic Safety Gates (`HUMAN_GATE`):** Financial refunds, bank payouts, legal contracts, medical prescriptions, and credential actions are enforced behind human approval gates regardless of LLM output.
-- **Actionable Artifacts:** Impact scorecard (`hours_saved_weekly`), color-coded step map, copy-paste AI prompts, Google Sheet / Notion column schemas, a **Live Gemini Extractor Sandbox**, and exportable **n8n-compatible Workflow JSON + Markdown SOP**.
-- **Community Blueprint Library (`/library`):** Pre-seeded and community-published blueprints with role filters, keyword search, Pi-verified upvoting, and 1-tap loading.
-- **Pi Network Integration:** `Pi.authenticate` + `Pi.createPayment` (`0.05 Testnet Pi` Pro Pack unlock) with server-side `/v2/me`, `/approve`, and `/complete` verification.
+- **Interactive 3D City Map (`MapLibre GL JS` + `OpenFreeMap`)**: Smooth `flyTo` transitions across extruded 3D city buildings with numbered clickable stops, glowing route trails, and Play / Pause 3D Fly-Through tour controls.
+- **Autonomous Gemini Function-Calling + Typed MCP Server**:
+  - Local/stdio MCP Server (`mcp_server/server.py` using `mcp-2.3.0` `MCPServer`)
+  - Stateless Remote HTTP JSON-RPC 2.0 MCP Server at `POST /api/py/mcp` (`initialize`, `tools/list`, `tools/call`)
+  - Tools: `geocode_destination`, `fetch_real_places`, `get_live_weather`, `validate_route_flow`, `search_community_trips`
+- **Deterministic Spatial & Weather Guardrails (`mcp_server/guardrails.py`)**:
+  - Haversine great-circle distance & transit estimation
+  - Coordinate snapping to verified POI candidates (`0%` out-of-bounds hallucinated coordinates)
+  - Weather-aware `CAUTION` flags when Day 1 rain probability is `>= 50%` on outdoor stops
+  - `HUMAN_CHECK` verification badges for museums, palaces, forts, and reservations
+- **Zero-Image & Zero-Chat Storage**: No image files or chat logs are stored; only structured route JSON and short-lived external API metadata caches live in PostgreSQL (`fl_city_cache`, `fl_trips`, `fl_bookings`).
+- **Pi Testnet Experience Passes**: Contextual local experience passes can be reserved immediately in Testnet Demo mode (`POST /api/py/bookings/preview`) with Pi Auth & live payment routes (`/api/py/auth/pi`, `/api/py/payments/approve`, `/api/py/payments/complete`) ready for `PI_API_KEY`.
 
 ---
 
-## Architecture
+## Local Development
 
-- `src/app/` — Next.js 14 (App Router, TypeScript, Tailwind CSS) mobile-first UI + Pi SDK Provider
-- `api/index.py` — Python FastAPI serverless backend (`/api/py/*`)
-- `api/agent_runner.py` — 4-step MCP tool orchestrator + Google Gemini (`gemini-3-flash-preview` with `gemini-3.1-flash-lite` & deterministic fallback)
-- `api/db.py` — Schema-isolated Neon PostgreSQL persistence (`public` on Vercel, `dev` locally)
-- `api/pi_client.py` — Pi Platform API v2 client
-- `mcp_server/` — Typed Pydantic schemas, deterministic guardrails, shared tools, and `MCPServer` (`mcp 2.x`)
-- `evals/` — 20-case automated evaluation suite (`safety_guardrail`, `prompt_injection`, `recoverable_error`, `roi_math_bounds`, `blueprint_schema`)
+```powershell
+# 1. Start FastAPI backend
+.venv\Scripts\python.exe -m uvicorn api.index:app --reload --port 8000
 
----
-
-## Environment Variables
-
-Configure these in `.env` locally and in Vercel Project Settings:
-
-- `DATABASE_URL` — Neon PostgreSQL pooled connection string
-- `GEMINI_API_KEY` — Google AI Studio API key
-- `PI_API_KEY` — Pi Developer Portal Server API key (for Pi Payments `/approve` & `/complete`)
-- `NEXT_PUBLIC_PI_SANDBOX` — `true` for Pi Testnet sandbox mode
-- `LOCAL_FASTAPI_PROXY` — `true` locally when running Next.js + `uvicorn` separately (leave unset on Vercel)
-
----
-
-## Running Locally
-
-```bash
-npm install
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt uvicorn
-
-# Terminal 1: FastAPI backend
-uvicorn api.index:app --reload --port 8000
-
-# Terminal 2: Next.js frontend
+# 2. Start Next.js frontend
 npm run dev
 ```
 
----
+Run offline & Remote MCP evaluation suite:
 
-## Running the MCP Server & Evals
-
-### Run the Automated Eval Suite (20/20 cases)
-```bash
-python -m evals.run_evals
+```powershell
+.venv\Scripts\python.exe -m evals.run_evals
+# Optional live API + Gemini E2E suite:
+.venv\Scripts\python.exe -m evals.run_evals --live
 ```
-
-### Connect the Python MCP Server (Claude Desktop / Cursor)
-Add to your MCP client configuration:
-```json
-{
-  "mcpServers": {
-    "flowlens-ai": {
-      "command": "python",
-      "args": ["-m", "mcp_server.server"],
-      "cwd": "D:/Django/PI_NEXT"
-    }
-  }
-}
-```
-Exposed MCP tools: `decompose_workflow`, `classify_step_risks`, `build_automation_blueprint`, `search_community_blueprints`.

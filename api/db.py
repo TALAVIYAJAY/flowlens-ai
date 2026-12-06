@@ -1,4 +1,4 @@
-"""PostgreSQL connection and schema-isolated persistence for FlowLens AI."""
+"""PostgreSQL connection, schema isolation, city cache, and trip persistence for FlowLens AI."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def get_conn() -> Generator[Any, None, None]:
 
 
 def init_tables(force: bool = False) -> dict[str, Any]:
-    """Ensure the active schema and fl_* tables exist idempotently."""
+    """Ensure the active schema and FlowLens 3D Travel tables exist idempotently."""
     global _TABLES_INITIALIZED
     if _TABLES_INITIALIZED and not force:
         return {"schema": DB_SCHEMA, "initialized": True}
@@ -54,35 +54,55 @@ def init_tables(force: bool = False) -> dict[str, Any]:
         created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
-    CREATE TABLE IF NOT EXISTS {DB_SCHEMA}.fl_workflow_audits (
+    CREATE TABLE IF NOT EXISTS {DB_SCHEMA}.fl_city_cache (
+        cache_key VARCHAR(160) PRIMARY KEY,
+        payload JSONB NOT NULL,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS {DB_SCHEMA}.fl_trips (
         id SERIAL PRIMARY KEY,
         user_id INTEGER REFERENCES {DB_SCHEMA}.fl_users(id) ON DELETE SET NULL,
-        role VARCHAR(64) NOT NULL,
+        city VARCHAR(128) NOT NULL,
+        country VARCHAR(128) NOT NULL DEFAULT '',
         title VARCHAR(200) NOT NULL,
-        input_payload JSONB NOT NULL,
-        audit_result JSONB NOT NULL,
-        pro_pack JSONB,
-        readiness_score INTEGER NOT NULL,
-        hours_saved_weekly NUMERIC(5,2) NOT NULL,
-        is_pro_unlocked BOOLEAN DEFAULT FALSE,
+        days INTEGER NOT NULL DEFAULT 1,
+        interests JSONB NOT NULL DEFAULT '[]'::jsonb,
+        trip_data JSONB NOT NULL,
+        readiness_score INTEGER NOT NULL DEFAULT 80,
+        total_distance_km NUMERIC(7,2) NOT NULL DEFAULT 0,
         is_public BOOLEAN DEFAULT FALSE,
         upvotes INTEGER DEFAULT 0,
         created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
-    CREATE TABLE IF NOT EXISTS {DB_SCHEMA}.fl_blueprint_votes (
+    CREATE TABLE IF NOT EXISTS {DB_SCHEMA}.fl_trip_votes (
         id SERIAL PRIMARY KEY,
         user_id INTEGER REFERENCES {DB_SCHEMA}.fl_users(id) ON DELETE CASCADE,
-        audit_id INTEGER REFERENCES {DB_SCHEMA}.fl_workflow_audits(id) ON DELETE CASCADE,
+        trip_id INTEGER REFERENCES {DB_SCHEMA}.fl_trips(id) ON DELETE CASCADE,
         created_at TIMESTAMPTZ DEFAULT NOW(),
-        UNIQUE (user_id, audit_id)
+        UNIQUE (user_id, trip_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS {DB_SCHEMA}.fl_bookings (
+        id SERIAL PRIMARY KEY,
+        booking_code VARCHAR(40) UNIQUE NOT NULL,
+        trip_id INTEGER REFERENCES {DB_SCHEMA}.fl_trips(id) ON DELETE SET NULL,
+        user_id INTEGER REFERENCES {DB_SCHEMA}.fl_users(id) ON DELETE SET NULL,
+        experience_title VARCHAR(200) NOT NULL,
+        city VARCHAR(128) NOT NULL,
+        amount_pi NUMERIC(10,4) NOT NULL DEFAULT 0.05,
+        payment_id VARCHAR(128) UNIQUE,
+        txid VARCHAR(128),
+        status VARCHAR(32) NOT NULL DEFAULT 'reserved_demo',
+        created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
     CREATE TABLE IF NOT EXISTS {DB_SCHEMA}.fl_payments (
         id SERIAL PRIMARY KEY,
         payment_id VARCHAR(128) UNIQUE NOT NULL,
         user_id INTEGER REFERENCES {DB_SCHEMA}.fl_users(id) ON DELETE SET NULL,
-        audit_id INTEGER REFERENCES {DB_SCHEMA}.fl_workflow_audits(id) ON DELETE SET NULL,
+        audit_id INTEGER,
         amount_pi NUMERIC(10,4) NOT NULL,
         txid VARCHAR(128),
         status VARCHAR(32) NOT NULL,
@@ -98,26 +118,63 @@ def init_tables(force: bool = False) -> dict[str, Any]:
     return {"schema": DB_SCHEMA, "initialized": True}
 
 
-def save_workflow_audit(
+def get_cached_city_data(cache_key: str, max_age_hours: int = 6) -> dict[str, Any] | None:
+    """Return cached geocode/places/weather JSON if fresh."""
+    try:
+        init_tables()
+        sql = f"""
+        SELECT payload
+        FROM {DB_SCHEMA}.fl_city_cache
+        WHERE cache_key = %s
+          AND updated_at >= NOW() - (%s || ' hours')::interval;
+        """
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (cache_key, str(max_age_hours)))
+                row = cur.fetchone()
+                return row[0] if row else None
+    except Exception:
+        return None
+
+
+def set_cached_city_data(cache_key: str, payload: dict[str, Any]) -> None:
+    """Persist fresh city geocode/places/weather payload into cache."""
+    try:
+        init_tables()
+        sql = f"""
+        INSERT INTO {DB_SCHEMA}.fl_city_cache (cache_key, payload, updated_at)
+        VALUES (%s, %s::jsonb, NOW())
+        ON CONFLICT (cache_key)
+        DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW();
+        """
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (cache_key, json.dumps(payload)))
+    except Exception:
+        pass
+
+
+def save_trip(
     *,
-    role: str,
+    city: str,
+    country: str,
     title: str,
-    input_payload: dict[str, Any],
-    audit_result: dict[str, Any],
-    pro_pack: dict[str, Any] | None,
+    days: int,
+    interests: list[str],
+    trip_data: dict[str, Any],
     readiness_score: int,
-    hours_saved_weekly: float,
+    total_distance_km: float,
     user_id: int | None = None,
     is_public: bool = False,
 ) -> int:
-    """Persist a workflow audit record and return its primary key."""
+    """Save a generated 3D trip flow and return its ID."""
     init_tables()
     sql = f"""
-    INSERT INTO {DB_SCHEMA}.fl_workflow_audits (
-        user_id, role, title, input_payload, audit_result, pro_pack,
-        readiness_score, hours_saved_weekly, is_public
+    INSERT INTO {DB_SCHEMA}.fl_trips (
+        user_id, city, country, title, days, interests, trip_data,
+        readiness_score, total_distance_km, is_public
     )
-    VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s)
+    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s)
     RETURNING id;
     """
     with get_conn() as conn:
@@ -126,98 +183,45 @@ def save_workflow_audit(
                 sql,
                 (
                     user_id,
-                    role,
+                    city[:128],
+                    country[:128],
                     title[:200],
-                    json.dumps(input_payload),
-                    json.dumps(audit_result),
-                    json.dumps(pro_pack) if pro_pack is not None else None,
+                    days,
+                    json.dumps(interests),
+                    json.dumps(trip_data),
                     readiness_score,
-                    hours_saved_weekly,
+                    total_distance_km,
                     is_public,
                 ),
             )
-            row = cur.fetchone()
-            return int(row[0])
+            return int(cur.fetchone()[0])
 
 
-def query_public_blueprints(
-    role: str | None = None,
-    query: str | None = None,
-    limit: int = 10,
-) -> list[dict[str, Any]]:
-    """Fetch public community workflow blueprints filtered by role or search text."""
+def get_trip_by_id(trip_id: int) -> dict[str, Any] | None:
+    """Retrieve a saved 3D trip flow by ID."""
     init_tables()
-    conditions = ["a.is_public = TRUE"]
-    params: list[Any] = []
-
-    if role and role != "all":
-        conditions.append("a.role = %s")
-        params.append(role)
-
-    if query and query.strip():
-        like = f"%{query.strip()}%"
-        conditions.append("(a.title ILIKE %s OR a.audit_result::text ILIKE %s)")
-        params.extend([like, like])
-
-    where_clause = " AND ".join(conditions)
-    safe_limit = max(1, min(limit, 50))
-    params.append(safe_limit)
-
     sql = f"""
     SELECT
-        a.id,
-        a.role,
-        a.title,
-        a.readiness_score,
-        a.hours_saved_weekly::float AS hours_saved_weekly,
-        a.upvotes,
-        a.audit_result,
-        a.created_at,
+        t.id,
+        t.city,
+        t.country,
+        t.title,
+        t.days,
+        t.interests,
+        t.trip_data,
+        t.readiness_score,
+        t.total_distance_km::float AS total_distance_km,
+        t.is_public,
+        t.upvotes,
+        t.created_at,
         COALESCE(u.username, 'Pioneer') AS author_username
-    FROM {DB_SCHEMA}.fl_workflow_audits a
-    LEFT JOIN {DB_SCHEMA}.fl_users u ON u.id = a.user_id
-    WHERE {where_clause}
-    ORDER BY a.upvotes DESC, a.created_at DESC
-    LIMIT %s;
-    """
-
-    with get_conn() as conn:
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(sql, tuple(params))
-            rows = cur.fetchall()
-
-    results: list[dict[str, Any]] = []
-    for row in rows:
-        item = dict(row)
-        if item.get("created_at") is not None:
-            item["created_at"] = item["created_at"].isoformat()
-        results.append(item)
-    return results
-
-
-def get_audit_by_id(audit_id: int) -> dict[str, Any] | None:
-    """Fetch a single workflow audit by ID from the active schema."""
-    init_tables()
-    sql = f"""
-    SELECT
-        id,
-        role,
-        title,
-        input_payload,
-        audit_result,
-        pro_pack,
-        readiness_score,
-        hours_saved_weekly::float AS hours_saved_weekly,
-        is_pro_unlocked,
-        is_public,
-        upvotes,
-        created_at
-    FROM {DB_SCHEMA}.fl_workflow_audits
-    WHERE id = %s;
+    FROM {DB_SCHEMA}.fl_trips t
+    LEFT JOIN {DB_SCHEMA}.fl_users u ON u.id = t.user_id
+    WHERE t.id = %s;
     """
     with get_conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(sql, (audit_id,))
+            cur.execute(sql, (trip_id,))
             row = cur.fetchone()
     if not row:
         return None
@@ -225,6 +229,153 @@ def get_audit_by_id(audit_id: int) -> dict[str, Any] | None:
     if item.get("created_at") is not None:
         item["created_at"] = item["created_at"].isoformat()
     return item
+
+
+def query_public_trips(query: str = "", limit: int = 12) -> list[dict[str, Any]]:
+    """List public community 3D trip flows ordered by popularity and recency."""
+    init_tables()
+    params: list[Any] = []
+    where = "t.is_public = TRUE"
+    if query and query.strip():
+        like = f"%{query.strip()}%"
+        where += " AND (t.city ILIKE %s OR t.country ILIKE %s OR t.title ILIKE %s)"
+        params.extend([like, like, like])
+
+    params.append(max(1, min(limit, 50)))
+    sql = f"""
+    SELECT
+        t.id,
+        t.city,
+        t.country,
+        t.title,
+        t.days,
+        t.interests,
+        t.trip_data,
+        t.readiness_score,
+        t.total_distance_km::float AS total_distance_km,
+        t.upvotes,
+        t.created_at,
+        COALESCE(u.username, 'Pioneer') AS author_username
+    FROM {DB_SCHEMA}.fl_trips t
+    LEFT JOIN {DB_SCHEMA}.fl_users u ON u.id = t.user_id
+    WHERE {where}
+    ORDER BY t.upvotes DESC, t.created_at DESC
+    LIMIT %s;
+    """
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(sql, tuple(params))
+            rows = cur.fetchall()
+
+    results: list[dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        if item.get("created_at") is not None:
+            item["created_at"] = item["created_at"].isoformat()
+        results.append(item)
+    return results
+
+
+def publish_trip_to_library(trip_id: int, user_id: int | None = None) -> dict[str, Any] | None:
+    """Publish a 3D trip flow to the public Community Library."""
+    init_tables()
+    sql = f"""
+    UPDATE {DB_SCHEMA}.fl_trips
+    SET is_public = TRUE,
+        user_id = COALESCE(user_id, %s)
+    WHERE id = %s
+    RETURNING id, is_public, upvotes;
+    """
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(sql, (user_id, trip_id))
+            row = cur.fetchone()
+    return dict(row) if row else None
+
+
+def upvote_trip(trip_id: int, user_id: int | None = None) -> dict[str, Any]:
+    """Upvote a public 3D trip flow, enforcing 1 vote per authenticated Pioneer."""
+    init_tables()
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            if user_id is not None:
+                cur.execute(
+                    f"""
+                    INSERT INTO {DB_SCHEMA}.fl_trip_votes (user_id, trip_id)
+                    VALUES (%s, %s)
+                    ON CONFLICT (user_id, trip_id) DO NOTHING
+                    RETURNING id;
+                    """,
+                    (user_id, trip_id),
+                )
+                if not cur.fetchone():
+                    cur.execute(
+                        f"SELECT id, upvotes FROM {DB_SCHEMA}.fl_trips WHERE id = %s;",
+                        (trip_id,),
+                    )
+                    existing = cur.fetchone()
+                    return {
+                        "ok": False,
+                        "already_voted": True,
+                        "upvotes": existing["upvotes"] if existing else 0,
+                    }
+
+            cur.execute(
+                f"""
+                UPDATE {DB_SCHEMA}.fl_trips
+                SET upvotes = upvotes + 1
+                WHERE id = %s AND is_public = TRUE
+                RETURNING id, upvotes;
+                """,
+                (trip_id,),
+            )
+            updated = cur.fetchone()
+            if not updated:
+                return {"ok": False, "already_voted": False, "upvotes": 0}
+            return {"ok": True, "already_voted": False, "upvotes": updated["upvotes"]}
+
+
+def create_booking_record(
+    *,
+    booking_code: str,
+    trip_id: int | None,
+    user_id: int | None,
+    experience_title: str,
+    city: str,
+    amount_pi: float,
+    payment_id: str | None = None,
+    txid: str | None = None,
+    status: str = "reserved_demo",
+) -> dict[str, Any]:
+    """Store a local experience booking pass in PostgreSQL."""
+    init_tables()
+    sql = f"""
+    INSERT INTO {DB_SCHEMA}.fl_bookings (
+        booking_code, trip_id, user_id, experience_title, city, amount_pi, payment_id, txid, status
+    )
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+    RETURNING id, booking_code, experience_title, city, amount_pi::float AS amount_pi, status, created_at;
+    """
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                sql,
+                (
+                    booking_code,
+                    trip_id,
+                    user_id,
+                    experience_title[:200],
+                    city[:128],
+                    amount_pi,
+                    payment_id,
+                    txid,
+                    status,
+                ),
+            )
+            row = dict(cur.fetchone())
+    if row.get("created_at") is not None:
+        row["created_at"] = row["created_at"].isoformat()
+    return row
 
 
 def upsert_pi_user(pi_uid: str, username: str) -> dict[str, Any]:
@@ -246,66 +397,6 @@ def upsert_pi_user(pi_uid: str, username: str) -> dict[str, Any]:
     return row
 
 
-def publish_audit_to_library(audit_id: int, user_id: int | None = None) -> dict[str, Any] | None:
-    """Mark an audit as publicly visible in the Community Blueprint Library."""
-    init_tables()
-    sql = f"""
-    UPDATE {DB_SCHEMA}.fl_workflow_audits
-    SET is_public = TRUE,
-        user_id = COALESCE(user_id, %s)
-    WHERE id = %s
-    RETURNING id, is_public, upvotes;
-    """
-    with get_conn() as conn:
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(sql, (user_id, audit_id))
-            row = cur.fetchone()
-    return dict(row) if row else None
-
-
-def upvote_blueprint(audit_id: int, user_id: int | None = None) -> dict[str, Any]:
-    """Upvote a public blueprint, enforcing 1 vote per KYC'd user when authenticated."""
-    init_tables()
-    with get_conn() as conn:
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            if user_id is not None:
-                cur.execute(
-                    f"""
-                    INSERT INTO {DB_SCHEMA}.fl_blueprint_votes (user_id, audit_id)
-                    VALUES (%s, %s)
-                    ON CONFLICT (user_id, audit_id) DO NOTHING
-                    RETURNING id;
-                    """,
-                    (user_id, audit_id),
-                )
-                inserted = cur.fetchone()
-                if not inserted:
-                    cur.execute(
-                        f"SELECT id, upvotes FROM {DB_SCHEMA}.fl_workflow_audits WHERE id = %s;",
-                        (audit_id,),
-                    )
-                    existing = cur.fetchone()
-                    return {
-                        "ok": False,
-                        "already_voted": True,
-                        "upvotes": existing["upvotes"] if existing else 0,
-                    }
-
-            cur.execute(
-                f"""
-                UPDATE {DB_SCHEMA}.fl_workflow_audits
-                SET upvotes = upvotes + 1
-                WHERE id = %s AND is_public = TRUE
-                RETURNING id, upvotes;
-                """,
-                (audit_id,),
-            )
-            updated = cur.fetchone()
-            if not updated:
-                return {"ok": False, "already_voted": False, "upvotes": 0}
-            return {"ok": True, "already_voted": False, "upvotes": updated["upvotes"]}
-
-
 def record_payment_status(
     *,
     payment_id: str,
@@ -315,7 +406,7 @@ def record_payment_status(
     audit_id: int | None = None,
     txid: str | None = None,
 ) -> dict[str, Any]:
-    """Upsert Pi payment lifecycle state and unlock Pro Pack on completion."""
+    """Upsert Pi payment lifecycle state."""
     init_tables()
     sql = f"""
     INSERT INTO {DB_SCHEMA}.fl_payments (payment_id, user_id, audit_id, amount_pi, txid, status)
@@ -331,42 +422,30 @@ def record_payment_status(
     with get_conn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute(sql, (payment_id, user_id, audit_id, amount_pi, txid, status))
-            row = dict(cur.fetchone())
-            if status == "completed" and row.get("audit_id"):
-                cur.execute(
-                    f"""
-                    UPDATE {DB_SCHEMA}.fl_workflow_audits
-                    SET is_pro_unlocked = TRUE
-                    WHERE id = %s;
-                    """,
-                    (row["audit_id"],),
-                )
-    return row
+            return dict(cur.fetchone())
 
 
-def seed_public_blueprints_if_empty(generator_fn: Any) -> int:
-    """Seed initial public blueprints once so the Community Library is never blank."""
+def seed_public_trips_if_empty(generator_fn: Any) -> int:
+    """Seed verified starter 3D trips once if fl_trips has no public rows."""
     init_tables()
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(f"SELECT COUNT(*) FROM {DB_SCHEMA}.fl_workflow_audits WHERE is_public = TRUE;")
-            count = int(cur.fetchone()[0])
-            if count > 0:
+            cur.execute(f"SELECT COUNT(*) FROM {DB_SCHEMA}.fl_trips WHERE is_public = TRUE;")
+            if int(cur.fetchone()[0]) > 0:
                 return 0
 
     inserted = 0
     for item in generator_fn():
-        save_workflow_audit(
-            role=item["role"],
+        save_trip(
+            city=item["city"],
+            country=item["country"],
             title=item["title"],
-            input_payload=item["input_payload"],
-            audit_result=item["audit_result"],
-            pro_pack=item["pro_pack"],
+            days=item["days"],
+            interests=item["interests"],
+            trip_data=item["trip_data"],
             readiness_score=item["readiness_score"],
-            hours_saved_weekly=item["hours_saved_weekly"],
+            total_distance_km=item["total_distance_km"],
             is_public=True,
         )
         inserted += 1
     return inserted
-
-
