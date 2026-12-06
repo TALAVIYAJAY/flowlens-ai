@@ -6,6 +6,7 @@ from mcp.server.mcpserver import MCPServer
 
 from mcp_server.tools import (
     fetch_real_places_async,
+    generate_landmark_3d_blueprint_tool,
     geocode_destination_async,
     get_live_weather_async,
     search_community_trips_tool,
@@ -30,7 +31,7 @@ async def fetch_real_places(
     interests: list[str] | None = None,
     limit: int = 10,
 ) -> dict[str, Any]:
-    """Fetch real landmarks, Wikimedia photo URLs, and coordinates near a city."""
+    """Fetch real landmarks, multi-angle Wikimedia Commons photos, and coordinates near a city."""
     result = await fetch_real_places_async(
         city_name=city_name,
         latitude=latitude,
@@ -63,6 +64,17 @@ def validate_route_flow(
         rain_probability_day1=rain_probability_day1,
     )
     return result.model_dump()
+
+
+@mcp.tool()
+def generate_landmark_3d_blueprint(
+    name: str,
+    category: str = "Landmark",
+    city: str = "",
+    summary: str = "",
+) -> dict[str, Any]:
+    """Synthesize a Three.js 360-degree rotating architectural model blueprint for a landmark."""
+    return generate_landmark_3d_blueprint_tool(name=name, category=category, city=city, summary=summary)
 
 
 @mcp.tool()

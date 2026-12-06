@@ -1,7 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import CityMap3D from "@/components/CityMap3D";
+import React, { useEffect, useMemo, useState } from "react";
+import CityMap3D, { type MapPinPoint } from "@/components/CityMap3D";
+import LandmarkStudio3D, {
+  type Landmark3DBlueprint,
+  type StudioPlace,
+} from "@/components/LandmarkStudio3D";
 import { usePi } from "@/components/PiProvider";
 
 export type WeatherDay = {
@@ -23,12 +27,27 @@ export type TripStop = {
   longitude: number;
   why_visit: string;
   photo_url?: string | null;
+  photos?: string[];
+  blueprint_3d?: Landmark3DBlueprint | null;
   is_outdoor: boolean;
+  is_premium?: boolean;
   distance_from_prev_km: number;
   transit_minutes: number;
   transit_mode: string;
   guardrail_status: "CLEAR" | "CAUTION" | "HUMAN_CHECK";
   guardrail_note: string;
+};
+
+export type PremiumPlace = {
+  place_id: string;
+  name: string;
+  category: string;
+  latitude: number;
+  longitude: number;
+  summary: string;
+  photo_url?: string | null;
+  photos?: string[];
+  blueprint_3d?: Landmark3DBlueprint | null;
 };
 
 export type CuratedPass = {
@@ -70,6 +89,7 @@ export type TripResult = {
   total_transit_minutes: number;
   caution_count: number;
   stops: TripStop[];
+  premium_places?: PremiumPlace[];
   curated_passes?: CuratedPass[];
   agent_trace?: AgentTraceStep[];
   planner_model?: string;
@@ -97,7 +117,9 @@ function guardrailBadge(status: TripStop["guardrail_status"]) {
 
 export default function TripResults({ trip }: { trip: TripResult }) {
   const { user, sdkLoaded } = usePi();
-  const [activeOrder, setActiveOrder] = useState<number>(trip.stops[0]?.order || 1);
+  const [selectedKey, setSelectedKey] = useState<string>(
+    trip.stops[0] ? `stop-${trip.stops[0].order}` : "extra-0"
+  );
   const [isPlayingTour, setIsPlayingTour] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState(Boolean(trip.is_public));
@@ -106,39 +128,101 @@ export default function TripResults({ trip }: { trip: TripResult }) {
   const [ticket, setTicket] = useState<BookingTicket | null>(null);
   const [showTrace, setShowTrace] = useState(false);
 
-  // Reset active stop when a new trip is generated
+  // Merge ordered itinerary stops + extra city premium landmarks so every key destination appears on the map
+  const { mapPins, studioPlaceByKey } = useMemo(() => {
+    const pins: MapPinPoint[] = [];
+    const byKey: Record<string, StudioPlace> = {};
+    const routeNames = new Set(trip.stops.map((s) => s.name.toLowerCase()));
+
+    for (const stop of trip.stops) {
+      const key = `stop-${stop.order}`;
+      pins.push({
+        key,
+        order: stop.order,
+        name: stop.name,
+        category: stop.category,
+        latitude: stop.latitude,
+        longitude: stop.longitude,
+        guardrail_status: stop.guardrail_status,
+        isRouteStop: true,
+      });
+      byKey[key] = {
+        name: stop.name,
+        category: stop.category,
+        latitude: stop.latitude,
+        longitude: stop.longitude,
+        summary: stop.why_visit,
+        photo_url: stop.photo_url,
+        photos: stop.photos,
+        blueprint_3d: stop.blueprint_3d,
+        order: stop.order,
+        day: stop.day,
+        time_slot: stop.time_slot,
+        distance_from_prev_km: stop.distance_from_prev_km,
+        transit_minutes: stop.transit_minutes,
+        transit_mode: stop.transit_mode,
+        guardrail_status: stop.guardrail_status,
+        guardrail_note: stop.guardrail_note,
+      };
+    }
+
+    (trip.premium_places || []).forEach((extra, idx) => {
+      if (routeNames.has(extra.name.toLowerCase())) return;
+      const key = `extra-${idx}`;
+      pins.push({
+        key,
+        name: extra.name,
+        category: extra.category,
+        latitude: extra.latitude,
+        longitude: extra.longitude,
+        isRouteStop: false,
+      });
+      byKey[key] = {
+        name: extra.name,
+        category: extra.category,
+        latitude: extra.latitude,
+        longitude: extra.longitude,
+        summary: extra.summary,
+        photo_url: extra.photo_url,
+        photos: extra.photos,
+        blueprint_3d: extra.blueprint_3d,
+      };
+    });
+
+    return { mapPins: pins, studioPlaceByKey: byKey };
+  }, [trip]);
+
   useEffect(() => {
-    setActiveOrder(trip.stops[0]?.order || 1);
+    setSelectedKey(trip.stops[0] ? `stop-${trip.stops[0].order}` : "extra-0");
     setIsPlayingTour(false);
     setPublished(Boolean(trip.is_public));
     setPublishMsg(null);
     setTicket(null);
   }, [trip]);
 
-  // Auto-advance 3D camera tour when Play 3D Flow is active
   useEffect(() => {
     if (!isPlayingTour || trip.stops.length <= 1) return;
     const timer = setInterval(() => {
-      setActiveOrder((current) => {
-        const idx = trip.stops.findIndex((s) => s.order === current);
-        const nextIdx = (idx + 1) % trip.stops.length;
-        return trip.stops[nextIdx]?.order || 1;
+      setSelectedKey((current) => {
+        const curIdx = trip.stops.findIndex((s) => `stop-${s.order}` === current);
+        const nextIdx = (curIdx + 1) % trip.stops.length;
+        return `stop-${trip.stops[nextIdx].order}`;
       });
-    }, 3600);
+    }, 4500);
     return () => clearInterval(timer);
   }, [isPlayingTour, trip.stops]);
 
-  const activeIndex = Math.max(
-    0,
-    trip.stops.findIndex((s) => s.order === activeOrder)
-  );
-  const activeStop = trip.stops[activeIndex] || trip.stops[0];
+  const activeStudioPlace: StudioPlace | undefined =
+    studioPlaceByKey[selectedKey] || (trip.stops[0] ? studioPlaceByKey[`stop-${trip.stops[0].order}`] : undefined);
+
+  const activeRouteIndex = trip.stops.findIndex((s) => `stop-${s.order}` === selectedKey);
 
   const handleStep = (delta: number) => {
     if (!trip.stops.length) return;
     setIsPlayingTour(false);
-    const nextIdx = (activeIndex + delta + trip.stops.length) % trip.stops.length;
-    setActiveOrder(trip.stops[nextIdx].order);
+    const cur = activeRouteIndex >= 0 ? activeRouteIndex : 0;
+    const nextIdx = (cur + delta + trip.stops.length) % trip.stops.length;
+    setSelectedKey(`stop-${trip.stops[nextIdx].order}`);
   };
 
   const handlePublish = async () => {
@@ -208,7 +292,7 @@ export default function TripResults({ trip }: { trip: TripResult }) {
 
   return (
     <section className="space-y-6">
-      {/* Summary Header Card */}
+      {/* City Summary & Metrics Header */}
       <div className="rounded-3xl border border-slate-800 bg-slate-900/75 p-5 sm:p-7 shadow-xl">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="space-y-2 max-w-3xl">
@@ -234,7 +318,6 @@ export default function TripResults({ trip }: { trip: TripResult }) {
             </p>
           </div>
 
-          {/* KPI Scorecard */}
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-3 shrink-0">
             <div className="rounded-2xl border border-slate-800 bg-slate-950/90 px-4 py-3">
               <div className="text-[11px] uppercase tracking-wider text-slate-400">Flow Score</div>
@@ -255,15 +338,14 @@ export default function TripResults({ trip }: { trip: TripResult }) {
               </div>
             </div>
             <div className="rounded-2xl border border-slate-800 bg-slate-950/90 px-4 py-3">
-              <div className="text-[11px] uppercase tracking-wider text-slate-400">Verified Stops</div>
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">Map Pins</div>
               <div className="mt-0.5 text-xl font-bold text-amber-300">
-                {trip.stops.length} spots
+                {mapPins.length} places
               </div>
             </div>
           </div>
         </div>
 
-        {/* Live Weather Strip */}
         {trip.weather?.days?.length > 0 && (
           <div className="mt-5 flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-950/80 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -287,20 +369,20 @@ export default function TripResults({ trip }: { trip: TripResult }) {
         )}
       </div>
 
-      {/* 3D Map + Active Landmark Photo Lens */}
+      {/* Interactive City Destination Map + True 360° Rotating Architectural & Aerial Studio */}
       <div className="grid gap-5 lg:grid-cols-12">
-        <div className="lg:col-span-7 space-y-3">
+        <div className="lg:col-span-6 space-y-3">
           <CityMap3D
+            cityName={trip.city}
             center={trip.center}
-            stops={trip.stops}
-            activeOrder={activeStop?.order || 1}
-            onSelectStop={(order) => {
+            pins={mapPins}
+            activeKey={selectedKey}
+            onSelectPin={(pin) => {
               setIsPlayingTour(false);
-              setActiveOrder(order);
+              setSelectedKey(pin.key);
             }}
           />
 
-          {/* 3D Tour Controls */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/75 px-4 py-3">
             <div className="flex items-center gap-2">
               <button
@@ -308,7 +390,7 @@ export default function TripResults({ trip }: { trip: TripResult }) {
                 onClick={() => setIsPlayingTour((p) => !p)}
                 className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
               >
-                {isPlayingTour ? "Pause 3D Tour" : "Play 3D Fly-Through"}
+                {isPlayingTour ? "Pause Tour" : "Play Route Tour"}
               </button>
               <button
                 type="button"
@@ -326,97 +408,25 @@ export default function TripResults({ trip }: { trip: TripResult }) {
               </button>
             </div>
             <div className="text-xs text-slate-400">
-              Focusing stop <span className="font-semibold text-white">{activeIndex + 1}</span> of{" "}
-              {trip.stops.length}
+              {activeRouteIndex >= 0
+                ? `Stop ${activeRouteIndex + 1} of ${trip.stops.length}`
+                : "Premium City Highlight"}
             </div>
           </div>
         </div>
 
-        {/* Active Landmark Lens Card */}
-        <div className="lg:col-span-5">
-          {activeStop && (
-            <div className="flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 shadow-xl">
-              <div>
-                <div className="relative h-56 w-full bg-slate-950">
-                  {activeStop.photo_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={activeStop.photo_url}
-                      alt={activeStop.name}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-900 via-slate-950 to-sky-950/50 px-4 text-center">
-                      <span className="text-xs uppercase tracking-widest text-sky-400">
-                        Verified OpenStreetMap Coordinate
-                      </span>
-                      <span className="mt-1 text-lg font-bold text-white">{activeStop.name}</span>
-                      <span className="mt-1 text-xs text-slate-400">
-                        {activeStop.latitude.toFixed(4)}, {activeStop.longitude.toFixed(4)}
-                      </span>
-                    </div>
-                  )}
-                  <div className="absolute left-3 top-3 flex items-center gap-2">
-                    <span className="rounded-full bg-slate-950/90 px-3 py-1 text-xs font-bold text-emerald-300 backdrop-blur">
-                      Stop #{activeStop.order} · Day {activeStop.day}
-                    </span>
-                    <span className="rounded-full bg-slate-950/90 px-3 py-1 text-xs text-slate-200 backdrop-blur">
-                      {activeStop.time_slot}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-5 space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-medium text-sky-400">{activeStop.category}</div>
-                      <h3 className="text-xl font-bold text-white">{activeStop.name}</h3>
-                    </div>
-                    <span
-                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${guardrailBadge(
-                        activeStop.guardrail_status
-                      )}`}
-                    >
-                      {activeStop.guardrail_status}
-                    </span>
-                  </div>
-
-                  <p className="text-sm leading-relaxed text-slate-300">{activeStop.why_visit}</p>
-
-                  <div className="rounded-xl border border-slate-800 bg-slate-950/85 p-3 text-xs text-slate-300">
-                    <span className="font-semibold text-slate-100">Spatial Guardrail:</span>{" "}
-                    {activeStop.guardrail_note}
-                  </div>
-                </div>
-              </div>
-
-              <div className="border-t border-slate-800 bg-slate-950/70 px-5 py-3 flex items-center justify-between gap-2 text-xs">
-                <span className="text-slate-400">
-                  {activeStop.order === 1
-                    ? "Starting landmark"
-                    : `+${activeStop.distance_from_prev_km} km (${activeStop.transit_minutes} min ${activeStop.transit_mode})`}
-                </span>
-                <a
-                  href={`https://www.openstreetmap.org/?mlat=${activeStop.latitude}&mlon=${activeStop.longitude}#map=16/${activeStop.latitude}/${activeStop.longitude}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-semibold text-sky-400 hover:text-sky-300"
-                >
-                  Inspect on OSM ↗
-                </a>
-              </div>
-            </div>
-          )}
+        <div className="lg:col-span-6">
+          {activeStudioPlace && <LandmarkStudio3D place={activeStudioPlace} />}
         </div>
       </div>
 
-      {/* Clickable Stop Flow Timeline */}
+      {/* Clickable Route Stops & Extra City Highlights */}
       <div className="rounded-3xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-lg font-bold text-white">Ordered 3D Stop Sequence</h3>
+            <h3 className="text-lg font-bold text-white">Ordered City Flow & Premium Destinations</h3>
             <p className="text-xs text-slate-400">
-              Click any stop to fly the 3D city camera and inspect its landmark details.
+              Click any stop or destination pin to open its interactive 360° 3D model, aerial orbit, and real photography.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -445,15 +455,16 @@ export default function TripResults({ trip }: { trip: TripResult }) {
         )}
 
         <div className="grid gap-3 md:grid-cols-2">
-          {trip.stops.map((stop) => {
-            const isSelected = stop.order === activeStop?.order;
+          {mapPins.map((pin) => {
+            const isSelected = pin.key === selectedKey;
+            const details = studioPlaceByKey[pin.key];
             return (
               <button
-                key={`${stop.place_id}-${stop.order}`}
+                key={pin.key}
                 type="button"
                 onClick={() => {
                   setIsPlayingTour(false);
-                  setActiveOrder(stop.order);
+                  setSelectedKey(pin.key);
                 }}
                 className={`flex items-start gap-3 rounded-2xl border p-4 text-left transition ${
                   isSelected
@@ -463,33 +474,43 @@ export default function TripResults({ trip }: { trip: TripResult }) {
               >
                 <div
                   className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                    isSelected ? "bg-emerald-400 text-slate-950" : "bg-slate-800 text-slate-200"
+                    isSelected
+                      ? "bg-emerald-400 text-slate-950"
+                      : pin.isRouteStop
+                      ? "bg-sky-500/20 text-sky-300 border border-sky-500/40"
+                      : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
                   }`}
                 >
-                  {stop.order}
+                  {pin.isRouteStop && pin.order ? pin.order : "★"}
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="truncate text-sm font-bold text-white">{stop.name}</span>
+                    <span className="truncate text-sm font-bold text-white">{pin.name}</span>
                     <span className="text-[11px] text-slate-400">
-                      Day {stop.day} · {stop.time_slot}
+                      {details?.day ? `Day ${details.day} · ${details.time_slot}` : "Extra Premium Spot"}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                    <span className="text-sky-400">{stop.category}</span>
-                    <span className="text-slate-500">·</span>
-                    <span className="text-slate-400">
-                      {stop.order === 1
-                        ? "Start"
-                        : `${stop.distance_from_prev_km} km / ${stop.transit_minutes} min ${stop.transit_mode}`}
-                    </span>
-                    <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${guardrailBadge(
-                        stop.guardrail_status
-                      )}`}
-                    >
-                      {stop.guardrail_status}
-                    </span>
+                    <span className="text-sky-400">{pin.category}</span>
+                    {details?.distance_from_prev_km !== undefined && (
+                      <>
+                        <span className="text-slate-500">·</span>
+                        <span className="text-slate-400">
+                          {details.order === 1
+                            ? "Start"
+                            : `${details.distance_from_prev_km} km / ${details.transit_minutes} min ${details.transit_mode}`}
+                        </span>
+                      </>
+                    )}
+                    {pin.guardrail_status && (
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${guardrailBadge(
+                          pin.guardrail_status
+                        )}`}
+                      >
+                        {pin.guardrail_status}
+                      </span>
+                    )}
                   </div>
                 </div>
               </button>
@@ -497,13 +518,10 @@ export default function TripResults({ trip }: { trip: TripResult }) {
           })}
         </div>
 
-        {/* Autonomous MCP Tool Execution Trace */}
         {showTrace && trip.agent_trace && trip.agent_trace.length > 0 && (
           <div className="mt-4 rounded-2xl border border-slate-800 bg-slate-950 p-4 space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-sky-300">
-                Autonomous MCP Execution Trace
-              </span>
+              <span className="font-semibold text-sky-300">Autonomous MCP Execution Trace</span>
               <a
                 href="/api/py/mcp-info"
                 target="_blank"
@@ -534,7 +552,7 @@ export default function TripResults({ trip }: { trip: TripResult }) {
         )}
       </div>
 
-      {/* Curated Experience Pass Booking (Pi Testnet Demo Mode) */}
+      {/* Pi Network Experience Pass Booking (Testnet Demo) */}
       <div className="rounded-3xl border border-amber-500/30 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/20 p-5 sm:p-6 space-y-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -548,7 +566,7 @@ export default function TripResults({ trip }: { trip: TripResult }) {
               Reserve Curated Local Experiences in {trip.city}
             </h3>
             <p className="text-xs text-slate-400">
-              Instant Testnet Pass reservation is active right now for testing; live Pi Developer Portal settlement activates once server PI_API_KEY is added.
+              Instant Testnet Pass reservation is active for testing; live Pi Developer Portal settlement activates once server PI_API_KEY is connected.
             </p>
           </div>
         </div>

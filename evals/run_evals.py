@@ -13,6 +13,11 @@ from api.agent_runner import build_seed_trips, explore_destination
 from api.index import app
 from mcp_server.guardrails import haversine_km, validate_route_deterministically
 from mcp_server.schemas import PlaceCandidate, ProposedStop, ToolError, ValidateRouteSuccess
+from mcp_server.tools import (
+    _is_valid_photo_url,
+    _is_valid_poi_title,
+    generate_landmark_3d_blueprint_tool,
+)
 
 
 def run_eval_suite(live: bool = False) -> tuple[int, int]:
@@ -144,9 +149,28 @@ def run_eval_suite(live: bool = False) -> tuple[int, int]:
         tools_listed = [t["name"] for t in mcp_list.json().get("result", {}).get("tools", [])]
         record(
             "mcp_rpc:tools_list",
-            mcp_list.status_code == 200 and len(tools_listed) == 5,
+            mcp_list.status_code == 200
+            and len(tools_listed) == 6
+            and "generate_landmark_3d_blueprint" in tools_listed,
             f"listed={tools_listed}",
         )
+
+        # Verify Hawa Mahal 3D architectural model & constituency/SVG filtering
+        bp_res = generate_landmark_3d_blueprint_tool("Hawa Mahal", "Landmark & Heritage", "Jaipur")
+        bp = bp_res.get("blueprint_3d", {})
+        record(
+            "3d:hawa_mahal_blueprint",
+            bp.get("archetype") == "stepped_sandstone_palace" and len(bp.get("hotspots", [])) >= 3,
+            f"archetype={bp.get('archetype')}",
+        )
+
+        filter_ok = (
+            not _is_valid_poi_title("Jaipur Lok Sabha constituency")
+            and _is_valid_poi_title("Hawa Mahal")
+            and not _is_valid_photo_url("https://upload.wikimedia.org/Rajasthan_Lok_Sabha_locator.svg")
+            and _is_valid_photo_url("https://thumb.wikimedia.org/commons/Hawa_Mahal.jpg")
+        )
+        record("filter:poi_and_photo_sanitation", filter_ok, "blocks constituencies & SVG maps")
 
         mcp_call = client.post(
             "/api/py/mcp",

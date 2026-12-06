@@ -57,6 +57,11 @@ def validate_route_deterministically(
         lat = matched.latitude if matched else stop.latitude
         lng = matched.longitude if matched else stop.longitude
         photo = matched.photo_url if (matched and matched.photo_url) else stop.photo_url
+        photos = matched.photos if (matched and matched.photos) else list(stop.photos)
+        if photo and photo not in photos:
+            photos.insert(0, photo)
+        blueprint_3d = matched.blueprint_3d if (matched and matched.blueprint_3d) else stop.blueprint_3d
+        is_premium = matched.is_premium if matched else stop.is_premium
 
         dist_from_city = haversine_km(city_center_lat, city_center_lng, lat, lng)
         if dist_from_city > MAX_CITY_RADIUS_KM:
@@ -116,7 +121,10 @@ def validate_route_deterministically(
                 longitude=lng,
                 why_visit=stop.why_visit,
                 photo_url=photo,
+                photos=photos,
+                blueprint_3d=blueprint_3d,
                 is_outdoor=stop.is_outdoor,
+                is_premium=is_premium,
                 distance_from_prev_km=hop_km,
                 transit_minutes=transit_min,
                 transit_mode=transit_mode,

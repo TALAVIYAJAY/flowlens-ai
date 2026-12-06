@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -59,8 +59,11 @@ class PlaceCandidate(BaseModel):
     longitude: float
     summary: str
     photo_url: str | None = None
-    source: Literal["wikipedia", "openstreetmap"]
+    photos: list[str] = Field(default_factory=list)
+    blueprint_3d: dict[str, Any] | None = None
+    source: Literal["wikipedia", "openstreetmap", "photon_osm", "curated"]
     is_outdoor: bool = False
+    is_premium: bool = True
 
 
 class FetchPlacesSuccess(BaseModel):
@@ -99,7 +102,10 @@ class ProposedStop(BaseModel):
     longitude: float = Field(ge=-180.0, le=180.0)
     why_visit: str
     photo_url: str | None = None
+    photos: list[str] = Field(default_factory=list)
+    blueprint_3d: dict[str, Any] | None = None
     is_outdoor: bool = False
+    is_premium: bool = True
 
 
 class ValidatedStop(BaseModel):
@@ -113,12 +119,22 @@ class ValidatedStop(BaseModel):
     longitude: float
     why_visit: str
     photo_url: str | None = None
+    photos: list[str] = Field(default_factory=list)
+    blueprint_3d: dict[str, Any] | None = None
     is_outdoor: bool
+    is_premium: bool = True
     distance_from_prev_km: float
     transit_minutes: int
     transit_mode: str
     guardrail_status: GuardrailStatus
     guardrail_note: str
+
+
+class Landmark3DBlueprintInput(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    category: str = Field(default="Landmark", max_length=80)
+    city: str = Field(default="", max_length=80)
+    summary: str = Field(default="", max_length=400)
 
 
 class ValidateRouteInput(BaseModel):

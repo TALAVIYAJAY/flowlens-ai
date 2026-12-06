@@ -41,6 +41,7 @@ from mcp_server.tools import (
     MCP_TOOL_REGISTRY,
     SHOWCASE_CITIES,
     fetch_real_places_async,
+    generate_landmark_3d_blueprint_tool,
     geocode_destination_async,
     get_live_weather_async,
     search_community_trips_tool,
@@ -392,6 +393,13 @@ async def remote_mcp_jsonrpc(request: Request) -> JSONResponse:
                     rain_probability_day1=int(args.get("rain_probability_day1") or 0),
                 )
                 payload = res.model_dump()
+            elif tool_name == "generate_landmark_3d_blueprint":
+                payload = generate_landmark_3d_blueprint_tool(
+                    name=str(args.get("name") or ""),
+                    category=str(args.get("category") or "Landmark"),
+                    city=str(args.get("city") or ""),
+                    summary=str(args.get("summary") or ""),
+                )
             elif tool_name == "search_community_trips":
                 payload = search_community_trips_tool(
                     query=str(args.get("query") or ""),
