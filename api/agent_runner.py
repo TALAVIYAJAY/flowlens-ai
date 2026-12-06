@@ -660,10 +660,16 @@ def build_seed_trips() -> list[dict[str, Any]]:
                     why_visit="Iconic 953-window pink sandstone pyramid facade rising five stories above Sireh Deori Bazaar.",
                     photo_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/4/41/East_facade_Hawa_Mahal_Jaipur_from_ground_level_%28July_2022%29_-_img_01.jpg/960px-East_facade_Hawa_Mahal_Jaipur_from_ground_level_%28July_2022%29_-_img_01.jpg",
                     photos=[
+                        "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/17/Hawa_Mahal_in_Jaipur_in_2016_01.jpg/1920px-Hawa_Mahal_in_Jaipur_in_2016_01.jpg",
                         "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/41/East_facade_Hawa_Mahal_Jaipur_from_ground_level_%28July_2022%29_-_img_01.jpg/960px-East_facade_Hawa_Mahal_Jaipur_from_ground_level_%28July_2022%29_-_img_01.jpg",
                         "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a8/20191218%2C_Hawa_Mahal_%28The_Palace_of_Winds%29_in_Jaipur%2C_1128_9119.jpg/960px-20191218%2C_Hawa_Mahal_%28The_Palace_of_Winds%29_in_Jaipur%2C_1128_9119.jpg",
                     ],
-                    blueprint_3d=synthesize_landmark_3d_blueprint("Hawa Mahal", "Landmark & Heritage", "Jaipur"),
+                    blueprint_3d=synthesize_landmark_3d_blueprint(
+                        "Hawa Mahal",
+                        "Landmark & Heritage",
+                        "Jaipur",
+                        panorama_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/1/17/Hawa_Mahal_in_Jaipur_in_2016_01.jpg/1920px-Hawa_Mahal_in_Jaipur_in_2016_01.jpg",
+                    ),
                     is_outdoor=True,
                 ),
                 ProposedStop(

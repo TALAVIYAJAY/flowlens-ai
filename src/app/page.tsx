@@ -303,7 +303,7 @@ function HomePlannerInner() {
                   type="text"
                   value={destination}
                   onChange={(e) => setDestination(e.target.value)}
-                  placeholder="e.g., Jaipur, Kyoto, Barcelona, Singapore..."
+                  placeholder="e.g., Jaipur, Agra, Kyoto, Barcelona, Singapore..."
                   className="w-full rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
                 />
               </div>

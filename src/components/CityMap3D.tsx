@@ -23,35 +23,75 @@ type CityMap3DProps = {
   onSelectPin: (pin: MapPinPoint) => void;
 };
 
-function buildRasterStyle(mode: "dark" | "satellite"): maplibregl.StyleSpecification {
-  const tiles =
-    mode === "satellite"
-      ? [
-          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        ]
-      : [
-          "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-          "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-          "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-        ];
+type BasemapMode = "street" | "dark" | "satellite";
 
+function buildWatermarkFreeStyle(mode: BasemapMode): maplibregl.StyleSpecification {
+  if (mode === "satellite") {
+    return {
+      version: 8,
+      sources: {
+        esri_sat: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+        },
+        esri_labels: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+        },
+      },
+      layers: [
+        { id: "sat-base", type: "raster", source: "esri_sat", minzoom: 0, maxzoom: 19 },
+        { id: "sat-labels", type: "raster", source: "esri_labels", minzoom: 0, maxzoom: 19 },
+      ],
+    };
+  }
+
+  if (mode === "dark") {
+    return {
+      version: 8,
+      sources: {
+        esri_dark: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+        },
+        esri_ref: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+        },
+      },
+      layers: [
+        { id: "dark-base", type: "raster", source: "esri_dark", minzoom: 0, maxzoom: 19 },
+        { id: "dark-ref", type: "raster", source: "esri_ref", minzoom: 0, maxzoom: 19 },
+      ],
+    };
+  }
+
+  // Default: crisp watermark-free ESRI World Street Map
   return {
     version: 8,
     sources: {
-      "basemap-tiles": {
+      esri_street: {
         type: "raster",
-        tiles,
+        tiles: [
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+        ],
         tileSize: 256,
       },
     },
     layers: [
-      {
-        id: "basemap-layer",
-        type: "raster",
-        source: "basemap-tiles",
-        minzoom: 0,
-        maxzoom: 19,
-      },
+      { id: "street-base", type: "raster", source: "esri_street", minzoom: 0, maxzoom: 19 },
     ],
   };
 }
@@ -68,7 +108,7 @@ export default function CityMap3D({
   const markersRef = useRef<Map<string, { marker: maplibregl.Marker; el: HTMLButtonElement; pin: MapPinPoint }>>(
     new Map()
   );
-  const [mapStyleMode, setMapStyleMode] = useState<"dark" | "satellite">("dark");
+  const [mapStyleMode, setMapStyleMode] = useState<BasemapMode>("street");
   const [mapError, setMapError] = useState<string | null>(null);
 
   const routePins = pins.filter((p) => p.isRouteStop).sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -97,9 +137,9 @@ export default function CityMap3D({
       type: "line",
       source: "flowlens-route",
       paint: {
-        "line-color": "#10b981",
+        "line-color": "#059669",
         "line-width": 6,
-        "line-opacity": 0.4,
+        "line-opacity": 0.45,
       },
     });
     map.addLayer({
@@ -107,7 +147,7 @@ export default function CityMap3D({
       type: "line",
       source: "flowlens-route",
       paint: {
-        "line-color": "#38bdf8",
+        "line-color": "#0284c7",
         "line-width": 2.8,
         "line-dasharray": [2, 1.5],
       },
@@ -128,7 +168,7 @@ export default function CityMap3D({
 
       map = new maplibregl.Map({
         container,
-        style: buildRasterStyle(mapStyleMode),
+        style: buildWatermarkFreeStyle(mapStyleMode),
         center: [center.longitude, center.latitude],
         zoom: 12.2,
         pitch: 42,
@@ -215,8 +255,8 @@ export default function CityMap3D({
         el.style.zIndex = "10";
       } else {
         el.style.backgroundColor =
-          pin.guardrail_status === "CAUTION" ? "#f59e0b" : "#0ea5e9";
-        el.style.color = "#082f49";
+          pin.guardrail_status === "CAUTION" ? "#f59e0b" : "#0284c7";
+        el.style.color = "#ffffff";
         el.style.transform = "scale(1)";
         el.style.boxShadow = "0 4px 12px rgba(0,0,0,0.45)";
         el.style.zIndex = "15";
@@ -251,8 +291,14 @@ export default function CityMap3D({
 
   const selectedPin = pins.find((p) => p.key === activeKey) || pins[0];
 
+  const cycleMode = () => {
+    setMapStyleMode((prev) =>
+      prev === "street" ? "satellite" : prev === "satellite" ? "dark" : "street"
+    );
+  };
+
   return (
-    <div className="relative h-[430px] sm:h-[520px] w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-950 shadow-2xl">
+    <div className="relative h-[430px] sm:h-[540px] w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-950 shadow-2xl">
       <div ref={containerRef} className="h-full w-full" />
 
       {/* Top HUD */}
@@ -266,10 +312,14 @@ export default function CityMap3D({
         <div className="pointer-events-auto flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setMapStyleMode((m) => (m === "dark" ? "satellite" : "dark"))}
+            onClick={cycleMode}
             className="rounded-full border border-slate-700/90 bg-slate-950/90 px-3 py-1.5 text-xs font-semibold text-amber-300 backdrop-blur transition hover:border-amber-400"
           >
-            {mapStyleMode === "dark" ? "Satellite View" : "Dark Street Map"}
+            {mapStyleMode === "street"
+              ? "Map: Street (Switch Satellite)"
+              : mapStyleMode === "satellite"
+              ? "Map: Satellite (Switch Dark)"
+              : "Map: Dark (Switch Street)"}
           </button>
           <button
             type="button"
@@ -281,11 +331,11 @@ export default function CityMap3D({
         </div>
       </div>
 
-      {/* Bottom Legend Bar */}
+      {/* Bottom Legend */}
       <div className="pointer-events-none absolute bottom-3 left-3 right-12 flex flex-wrap items-center gap-2">
         <div className="pointer-events-auto rounded-xl border border-slate-800 bg-slate-950/90 px-3 py-1.5 text-[11px] text-slate-300 backdrop-blur">
           Click any <span className="font-bold text-sky-300">route pin</span> or{" "}
-          <span className="font-bold text-amber-300">★ premium spot</span> to spin its 3D landmark model →{" "}
+          <span className="font-bold text-amber-300">★ premium spot</span> to launch its 360° VR / AR lens →{" "}
           {selectedPin && <span className="font-semibold text-emerald-300">{selectedPin.name}</span>}
         </div>
       </div>

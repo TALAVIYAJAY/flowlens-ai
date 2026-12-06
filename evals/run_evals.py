@@ -168,6 +168,7 @@ def run_eval_suite(live: bool = False) -> tuple[int, int]:
             not _is_valid_poi_title("Jaipur Lok Sabha constituency")
             and _is_valid_poi_title("Hawa Mahal")
             and not _is_valid_photo_url("https://upload.wikimedia.org/Rajasthan_Lok_Sabha_locator.svg")
+            and not _is_valid_photo_url("https://thumb.wikimedia.org/scan.pdf.jpg")
             and _is_valid_photo_url("https://thumb.wikimedia.org/commons/Hawa_Mahal.jpg")
         )
         record("filter:poi_and_photo_sanitation", filter_ok, "blocks constituencies & SVG maps")

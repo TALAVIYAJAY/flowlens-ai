@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import * as maplibregl from "maplibre-gl";
@@ -15,16 +15,11 @@ export type Hotspot3D = {
 };
 
 export type Landmark3DBlueprint = {
-  archetype: string;
-  primary_color: string;
-  accent_color: string;
-  trim_color?: string;
-  glow_color?: string;
-  stories?: number;
-  width_m?: number;
-  depth_m?: number;
-  height_m?: number;
-  bays_cols?: number;
+  archetype?: string;
+  primary_color?: string;
+  accent_color?: string;
+  panorama_url?: string;
+  sketchfab_uid?: string;
   mood?: string;
   hotspots?: Hotspot3D[];
 };
@@ -48,352 +43,66 @@ export type StudioPlace = {
   guardrail_note?: string;
 };
 
-type StudioTab = "model3d" | "satellite3d" | "photos";
-
-function buildProceduralLandmark(
-  group: THREE.Group,
-  bp: Landmark3DBlueprint,
-  wireframe: boolean,
-  isNight: boolean
-) {
-  const primary = new THREE.MeshStandardMaterial({
-    color: bp.primary_color || "#d9736a",
-    roughness: 0.68,
-    metalness: bp.archetype === "lattice_tower" || bp.archetype === "spire_skyscraper" ? 0.55 : 0.12,
-    wireframe,
-  });
-  const accent = new THREE.MeshStandardMaterial({
-    color: bp.accent_color || "#f6c28b",
-    roughness: 0.45,
-    metalness: 0.25,
-    wireframe,
-  });
-  const trim = new THREE.MeshStandardMaterial({
-    color: bp.trim_color || "#f8fafc",
-    roughness: 0.5,
-    metalness: 0.15,
-    wireframe,
-  });
-  const windowGlow = new THREE.MeshStandardMaterial({
-    color: bp.glow_color || "#fbbf24",
-    emissive: new THREE.Color(bp.glow_color || "#fbbf24"),
-    emissiveIntensity: isNight ? 1.4 : 0.45,
-    roughness: 0.25,
-    wireframe,
-  });
-  const glass = new THREE.MeshStandardMaterial({
-    color: "#38bdf8",
-    roughness: 0.15,
-    metalness: 0.65,
-    transparent: true,
-    opacity: 0.72,
-    wireframe,
-  });
-
-  // Base granite plaza plinth
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.5, 0.28, 32), new THREE.MeshStandardMaterial({
-    color: "#1e293b",
-    roughness: 0.85,
-    wireframe,
-  }));
-  plinth.position.y = -0.14;
-  plinth.receiveShadow = true;
-  group.add(plinth);
-
-  const arch = (bp.archetype || "modern_pavilion").toLowerCase();
-
-  if (arch === "stepped_sandstone_palace") {
-    // 5-story Rajasthani honeycomb facade (Hawa Mahal / City Palace style)
-    const tiers = [
-      { w: 5.4, h: 1.0, d: 2.6, y: 0.5, cols: 9 },
-      { w: 4.8, h: 0.95, d: 2.1, y: 1.48, cols: 7 },
-      { w: 4.1, h: 0.9, d: 1.7, y: 2.4, cols: 7 },
-      { w: 3.1, h: 0.85, d: 1.35, y: 3.25, cols: 5 },
-      { w: 1.85, h: 0.85, d: 1.05, y: 4.05, cols: 3 },
-    ];
-    tiers.forEach((tier, tIdx) => {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(tier.w, tier.h, tier.d), primary);
-      body.position.y = tier.y;
-      body.castShadow = true;
-      group.add(body);
-
-      // White sandstone horizontal chhajja cornice
-      const ledge = new THREE.Mesh(new THREE.BoxGeometry(tier.w + 0.24, 0.1, tier.d + 0.24), trim);
-      ledge.position.y = tier.y + tier.h / 2;
-      group.add(ledge);
-
-      // Front & Back Jharokha semi-hexagonal bay windows
-      for (let c = 0; c < tier.cols; c++) {
-        const x = -tier.w * 0.41 + (c * (tier.w * 0.82)) / Math.max(1, tier.cols - 1);
-        const bay = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, tier.h * 0.65, 6), accent);
-        bay.position.set(x, tier.y, tier.d / 2 + 0.08);
-        group.add(bay);
-
-        const win = new THREE.Mesh(new THREE.BoxGeometry(0.16, tier.h * 0.36, 0.06), windowGlow);
-        win.position.set(x, tier.y, tier.d / 2 + 0.21);
-        group.add(win);
-
-        // Curved bangla cupola on alternating upper bays
-        if (tIdx >= 1 && (c % 2 === 0 || tIdx === tiers.length - 1)) {
-          const dome = new THREE.Mesh(
-            new THREE.SphereGeometry(0.19, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
-            accent
-          );
-          dome.position.set(x, tier.y + tier.h / 2 + 0.04, tier.d / 2 + 0.06);
-          group.add(dome);
-        }
-      }
-    });
-
-    // Rear courtyard garden pool & entry portico so back 180° view is richly detailed
-    const courtyard = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.12, 1.8), trim);
-    courtyard.position.set(0, 0.06, -1.65);
-    group.add(courtyard);
-    const pool = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.14, 0.9), glass);
-    pool.position.set(0, 0.07, -1.65);
-    group.add(pool);
-  } else if (arch === "hilltop_fort") {
-    // Stepped hill plinth + sandstone fort ramparts + corner bastions + central Sheesh Mahal pavilion
-    const hill = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.1, 0.75, 8), new THREE.MeshStandardMaterial({
-      color: "#57534e",
-      roughness: 0.9,
-      wireframe,
-    }));
-    hill.position.y = 0.37;
-    group.add(hill);
-
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.5, 3.8), primary);
-    wall.position.y = 1.45;
-    group.add(wall);
-
-    // 4 Corner Bastions with Chhatri domes
-    const corners = [
-      [-2.1, -1.8],
-      [2.1, -1.8],
-      [-2.1, 1.8],
-      [2.1, 1.8],
-    ];
-    corners.forEach(([cx, cz]) => {
-      const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 2.2, 12), primary);
-      tower.position.set(cx, 1.8, cz);
-      group.add(tower);
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), accent);
-      dome.position.set(cx, 2.9, cz);
-      group.add(dome);
-    });
-
-    // Central courtyard palace & arched gateway
-    const innerPalace = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.7, 1.8), accent);
-    innerPalace.position.set(0, 2.55, -0.2);
-    group.add(innerPalace);
-    const roofDome = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), trim);
-    roofDome.position.set(0, 3.4, -0.2);
-    group.add(roofDome);
-
-    const gate = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.15, 0.4), windowGlow);
-    gate.position.set(0, 1.35, 1.9);
-    group.add(gate);
-  } else if (arch === "lattice_tower") {
-    // 4 swept piers converging upward + 2 observation decks + illuminated spire (Eiffel / Tokyo Skytree)
-    const corners = [
-      [-1.3, -1.3],
-      [1.3, -1.3],
-      [-1.3, 1.3],
-      [1.3, 1.3],
-    ];
-    corners.forEach(([cx, cz]) => {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.34, 2.5, 8), primary);
-      leg.position.set(cx * 0.65, 1.2, cz * 0.65);
-      leg.lookAt(new THREE.Vector3(0, 3.1, 0));
-      leg.rotateX(Math.PI / 2);
-      group.add(leg);
-    });
-
-    const deck1 = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.24, 2.1), accent);
-    deck1.position.y = 1.65;
-    group.add(deck1);
-
-    const midShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.85, 1.85, 4), primary);
-    midShaft.rotation.y = Math.PI / 4;
-    midShaft.position.y = 2.65;
-    group.add(midShaft);
-
-    const deck2 = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.72, 0.28, 16), windowGlow);
-    deck2.position.y = 3.55;
-    group.add(deck2);
-
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.32, 2.0, 12), trim);
-    spire.position.y = 4.6;
-    group.add(spire);
-  } else if (arch === "spire_skyscraper") {
-    // Bundled setback skyscraper (Burj Khalifa style)
-    const wingOffsets = [
-      [0, 0.9],
-      [-0.78, -0.45],
-      [0.78, -0.45],
-    ];
-    const wingHeights = [2.4, 3.1, 2.0];
-    wingOffsets.forEach(([wx, wz], idx) => {
-      const wing = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, wingHeights[idx], 8), primary);
-      wing.position.set(wx, wingHeights[idx] / 2, wz);
-      group.add(wing);
-    });
-
-    const tierHeights = [1.8, 1.5, 1.3, 1.1];
-    let currentY = 1.6;
-    tierHeights.forEach((h, i) => {
-      const radius = 0.65 - i * 0.13;
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.88, radius, h, 12), i % 2 === 0 ? glass : primary);
-      col.position.y = currentY + h / 2;
-      group.add(col);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.94, 0.03, 6, 20), windowGlow);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = currentY + h;
-      group.add(ring);
-      currentY += h * 0.85;
-    });
-
-    const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.12, 1.4, 8), accent);
-    needle.position.y = currentY + 0.65;
-    group.add(needle);
-  } else if (arch === "modern_frame") {
-    // Monumental twin pillars + skybridge span (Dubai Frame / Patrika Gate)
-    const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.68, 4.1, 0.85), primary);
-    leftPillar.position.set(-1.35, 2.05, 0);
-    group.add(leftPillar);
-
-    const rightPillar = new THREE.Mesh(new THREE.BoxGeometry(0.68, 4.1, 0.85), primary);
-    rightPillar.position.set(1.35, 2.05, 0);
-    group.add(rightPillar);
-
-    const crown = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.65, 0.95), accent);
-    crown.position.set(0, 4.2, 0);
-    group.add(crown);
-
-    const bridgeGlass = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.3, 0.98), windowGlow);
-    bridgeGlass.position.set(0, 4.2, 0);
-    group.add(bridgeGlass);
-
-    const pool = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 2.4), glass);
-    pool.position.set(0, 0.06, 0.7);
-    group.add(pool);
-  } else if (arch === "glass_pyramid_museum") {
-    // U-shaped limestone museum wings + glowing central glass pyramid (Louvre)
-    const backWing = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.35, 1.15), primary);
-    backWing.position.set(0, 0.68, -1.6);
-    group.add(backWing);
-
-    const leftWing = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.35, 2.8), primary);
-    leftWing.position.set(-2.05, 0.68, -0.35);
-    group.add(leftWing);
-
-    const rightWing = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.35, 2.8), primary);
-    rightWing.position.set(2.05, 0.68, -0.35);
-    group.add(rightWing);
-
-    const pyramid = new THREE.Mesh(new THREE.ConeGeometry(1.35, 1.55, 4), glass);
-    pyramid.rotation.y = Math.PI / 4;
-    pyramid.position.set(0, 0.78, 0.55);
-    group.add(pyramid);
-
-    const coreGlow = new THREE.Mesh(new THREE.ConeGeometry(0.8, 1.0, 4), windowGlow);
-    coreGlow.rotation.y = Math.PI / 4;
-    coreGlow.position.set(0, 0.5, 0.55);
-    group.add(coreGlow);
-  } else if (arch === "pagoda_shrine") {
-    // Three-tiered curved-eaves sanctuary + front torii pillars
-    for (let t = 0; t < 3; t++) {
-      const scale = 1 - t * 0.22;
-      const yBase = 0.65 + t * 1.15;
-      const hall = new THREE.Mesh(new THREE.BoxGeometry(2.6 * scale, 0.85, 2.2 * scale), primary);
-      hall.position.y = yBase;
-      group.add(hall);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(2.2 * scale, 0.52, 4), accent);
-      roof.rotation.y = Math.PI / 4;
-      roof.position.y = yBase + 0.62;
-      group.add(roof);
-    }
-    const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.1, 1.0, 8), trim);
-    finial.position.y = 4.25;
-    group.add(finial);
-
-    // Torii entry gate in foreground
-    const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.3, 8), primary);
-    postL.position.set(-0.65, 0.65, 1.85);
-    group.add(postL);
-    const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.3, 8), primary);
-    postR.position.set(0.65, 0.65, 1.85);
-    group.add(postR);
-    const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.14, 0.18), accent);
-    lintel.position.set(0, 1.3, 1.85);
-    group.add(lintel);
-  } else {
-    // classical_colonade / modern_pavilion
-    const mainHall = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.75, 2.7), primary);
-    mainHall.position.y = 0.9;
-    group.add(mainHall);
-
-    for (let c = -3; c <= 3; c++) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 1.65, 10), trim);
-      col.position.set(c * 0.6, 0.85, 1.48);
-      group.add(col);
-    }
-    const pediment = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 4.6, 3), accent);
-    pediment.rotation.z = Math.PI / 2;
-    pediment.position.set(0, 2.1, 0.1);
-    group.add(pediment);
-
-    const rotunda = new THREE.Mesh(new THREE.SphereGeometry(0.85, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), glass);
-    rotunda.position.set(0, 2.15, -0.1);
-    group.add(rotunda);
-  }
-}
+type StudioTab = "vr360" | "ar" | "sketchfab" | "satellite3d" | "photos";
 
 export default function LandmarkStudio3D({ place }: { place: StudioPlace }) {
-  const [tab, setTab] = useState<StudioTab>("model3d");
-  const [autoRotate, setAutoRotate] = useState(true);
-  const [wireframe, setWireframe] = useState(false);
-  const [nightMode, setNightMode] = useState(false);
-  const [activeHotspotIdx, setActiveHotspotIdx] = useState<number>(0);
-  const [photoIdx, setPhotoIdx] = useState<number>(0);
-  const [satelliteSpin, setSatelliteSpin] = useState(true);
-
-  const canvasMountRef = useRef<HTMLDivElement | null>(null);
-  const satMountRef = useRef<HTMLDivElement | null>(null);
-
-  const bp: Landmark3DBlueprint = place.blueprint_3d || {
-    archetype: "modern_pavilion",
-    primary_color: "#475569",
-    accent_color: "#10b981",
-    hotspots: [],
-  };
+  const bp = useMemo<Landmark3DBlueprint>(
+    () => place.blueprint_3d || { hotspots: [] },
+    [place.blueprint_3d]
+  );
+  const sketchfabUid = bp.sketchfab_uid;
   const hotspots = bp.hotspots || [];
-  const photos = (place.photos && place.photos.length > 0
-    ? place.photos
-    : place.photo_url
-    ? [place.photo_url]
-    : []
-  ).filter(Boolean);
+
+  const photos = useMemo(() => {
+    const list: string[] = [];
+    if (bp.panorama_url) list.push(bp.panorama_url);
+    for (const u of place.photos || []) {
+      if (u && !list.includes(u)) list.push(u);
+    }
+    if (place.photo_url && !list.includes(place.photo_url)) {
+      list.push(place.photo_url);
+    }
+    return list;
+  }, [bp.panorama_url, place.photos, place.photo_url]);
+
+  // Prefer Sketchfab photogrammetry model when verified UID exists, otherwise 360 VR Photo Dome
+  const [tab, setTab] = useState<StudioTab>(sketchfabUid ? "sketchfab" : "vr360");
+  const [autoPan, setAutoPan] = useState(true);
+  const [activeHotspotIdx, setActiveHotspotIdx] = useState(0);
+  const [photoIdx, setPhotoIdx] = useState(0);
+  const [satelliteSpin, setSatelliteSpin] = useState(true);
+  const [arCameraActive, setArCameraActive] = useState(false);
+  const [arError, setArError] = useState<string | null>(null);
+  const [vrLoadError, setVrLoadError] = useState<string | null>(null);
+
+  const vrMountRef = useRef<HTMLDivElement | null>(null);
+  const satMountRef = useRef<HTMLDivElement | null>(null);
+  const arVideoRef = useRef<HTMLVideoElement | null>(null);
+  const arStreamRef = useRef<MediaStream | null>(null);
 
   useEffect(() => {
+    setTab(bp.sketchfab_uid ? "sketchfab" : "vr360");
     setPhotoIdx(0);
     setActiveHotspotIdx(0);
-  }, [place.name]);
+    setVrLoadError(null);
+  }, [place.name, bp.sketchfab_uid]);
 
-  // Mount Three.js 360° Rotating Architectural Canvas
+  // Mount Three.js 360° Photographic VR Surround Dome (real Wikimedia multi-angle photography inside 360° curved theatre!)
   useEffect(() => {
-    if (tab !== "model3d") return;
-    const mount = canvasMountRef.current;
+    if (tab !== "vr360") return;
+    const mount = vrMountRef.current;
     if (!mount) return;
+    setVrLoadError(null);
 
     const width = mount.clientWidth || 560;
     const height = mount.clientHeight || 360;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(nightMode ? "#030712" : "#0b1324");
+    scene.background = new THREE.Color("#050a16");
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
-    camera.position.set(5.4, 3.8, 6.2);
+    const camera = new THREE.PerspectiveCamera(62, width / height, 0.1, 100);
+    // Position slightly off-center inside the VR cylinder so OrbitControls smoothly looks around 360°
+    camera.position.set(0, 0.2, 0.25);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     renderer.setSize(width, height);
@@ -404,50 +113,81 @@ export default function LandmarkStudio3D({ place }: { place: StudioPlace }) {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.target.set(0, 1.75, 0);
-    controls.minDistance = 3.2;
-    controls.maxDistance = 14;
-    controls.maxPolarAngle = Math.PI / 2 - 0.03;
-    controls.autoRotate = autoRotate;
-    controls.autoRotateSpeed = 1.65;
+    controls.enablePan = false;
+    controls.rotateSpeed = -0.45;
+    controls.minDistance = 0.2;
+    controls.maxDistance = 4.2;
+    controls.autoRotate = autoPan;
+    controls.autoRotateSpeed = 0.75;
 
-    // Architectural studio lighting
-    const ambient = new THREE.AmbientLight(nightMode ? 0x64748b : 0xfef3c7, nightMode ? 0.7 : 1.15);
-    scene.add(ambient);
+    scene.add(new THREE.AmbientLight(0xffffff, 1.15));
 
-    const sun = new THREE.DirectionalLight(nightMode ? 0x93c5fd : 0xfffbeb, nightMode ? 1.4 : 2.1);
-    sun.position.set(6, 10, 5);
-    scene.add(sun);
+    // Floor compass ring for spatial VR orientation
+    const floorRing = new THREE.Mesh(
+      new THREE.RingGeometry(4.2, 4.35, 64),
+      new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+    );
+    floorRing.rotation.x = -Math.PI / 2;
+    floorRing.position.y = -2.4;
+    scene.add(floorRing);
 
-    const fill = new THREE.DirectionalLight(0x38bdf8, 0.75);
-    fill.position.set(-6, 3, -5);
-    scene.add(fill);
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin("anonymous");
 
-    // Architectural Grid Ring
-    const grid = new THREE.GridHelper(14, 18, 0x1e293b, 0x0f172a);
-    grid.position.y = -0.28;
-    scene.add(grid);
+    const sourceList = photos.length > 0 ? photos.slice(0, 4) : [];
 
-    const landmarkGroup = new THREE.Group();
-    buildProceduralLandmark(landmarkGroup, bp, wireframe, nightMode);
-    scene.add(landmarkGroup);
-
-    // Add glowing 3D Hotspot Spheres directly onto architectural points
-    hotspots.forEach((hs, idx) => {
-      const marker = new THREE.Mesh(
-        new THREE.SphereGeometry(0.11, 16, 16),
-        new THREE.MeshBasicMaterial({
-          color: idx === activeHotspotIdx ? 0x10b981 : 0xfbbf24,
-        })
+    if (sourceList.length === 1) {
+      // Single wide panorama wrapped smoothly along a 320° curved surround cyclorama
+      const cylGeo = new THREE.CylinderGeometry(8.5, 8.5, 7.2, 64, 1, true, 0, Math.PI * 1.85);
+      cylGeo.scale(-1, 1, 1);
+      loader.load(
+        sourceList[0],
+        (tex) => {
+          tex.colorSpace = THREE.SRGBColorSpace;
+          const mesh = new THREE.Mesh(
+            cylGeo,
+            new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide })
+          );
+          mesh.rotation.y = Math.PI * 0.6;
+          scene.add(mesh);
+        },
+        undefined,
+        () => setVrLoadError("Unable to load WebGL texture; try Real Photos or Satellite Orbit tabs.")
       );
-      marker.position.set(hs.x, hs.y, hs.z);
-      scene.add(marker);
-    });
+    } else if (sourceList.length >= 2) {
+      // Arrange real multi-angle landmark photographs seamlessly around a full 360° VR theatre
+      const panelCount = sourceList.length;
+      const arcPerPanel = (Math.PI * 2) / panelCount;
+      const gap = 0.04;
+
+      sourceList.forEach((imgUrl, idx) => {
+        const thetaStart = idx * arcPerPanel + gap / 2;
+        const thetaLength = arcPerPanel - gap;
+        const segGeo = new THREE.CylinderGeometry(8.5, 8.5, 6.8, 32, 1, true, thetaStart, thetaLength);
+        segGeo.scale(-1, 1, 1);
+
+        loader.load(
+          imgUrl,
+          (tex) => {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            const segMesh = new THREE.Mesh(
+              segGeo,
+              new THREE.MeshBasicMaterial({ map: tex, side: THREE.FrontSide })
+            );
+            scene.add(segMesh);
+          },
+          undefined,
+          () => {}
+        );
+      });
+    } else {
+      setVrLoadError("No verified landmark photos available for VR projection.");
+    }
 
     let frameId = 0;
     const animate = () => {
       frameId = requestAnimationFrame(animate);
-      controls.autoRotate = autoRotate;
+      controls.autoRotate = autoPan;
       controls.update();
       renderer.render(scene, camera);
     };
@@ -470,9 +210,47 @@ export default function LandmarkStudio3D({ place }: { place: StudioPlace }) {
       renderer.dispose();
       if (mount) mount.innerHTML = "";
     };
-  }, [tab, place.name, bp, autoRotate, wireframe, nightMode, activeHotspotIdx, hotspots]);
+  }, [tab, place.name, photos, autoPan]);
 
-  // Mount Live Satellite 360° Aerial Orbit around the actual GPS building coordinates
+  // Live WebAR Camera Lifecycle
+  const stopArCamera = () => {
+    if (arStreamRef.current) {
+      arStreamRef.current.getTracks().forEach((t) => t.stop());
+      arStreamRef.current = null;
+    }
+    setArCameraActive(false);
+  };
+
+  const startArCamera = async () => {
+    setArError(null);
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setArError("Camera AR is unsupported in this browser context. Showing HUD simulation instead.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+        audio: false,
+      });
+      arStreamRef.current = stream;
+      if (arVideoRef.current) {
+        arVideoRef.current.srcObject = stream;
+      }
+      setArCameraActive(true);
+    } catch {
+      setArError("Camera access was declined or unavailable — HUD preview active without webcam.");
+      setArCameraActive(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab !== "ar") {
+      stopArCamera();
+    }
+    return () => stopArCamera();
+  }, [tab]);
+
+  // Mount Satellite 3D Orbit (ESRI World Imagery)
   useEffect(() => {
     if (tab !== "satellite3d") return;
     const mount = satMountRef.current;
@@ -494,7 +272,7 @@ export default function LandmarkStudio3D({ place }: { place: StudioPlace }) {
         layers: [{ id: "sat-layer", type: "raster", source: "sat", minzoom: 0, maxzoom: 19 }],
       },
       center: [place.longitude, place.latitude],
-      zoom: 17.5,
+      zoom: 17.6,
       pitch: 62,
       bearing: 0,
       attributionControl: false,
@@ -525,19 +303,43 @@ export default function LandmarkStudio3D({ place }: { place: StudioPlace }) {
 
   return (
     <div className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900/90 shadow-2xl">
-      {/* Studio Mode Switcher Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/90 px-4 py-3">
+      {/* Immersive Mode Switcher Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/90 px-3.5 py-3">
         <div className="flex flex-wrap items-center gap-1.5">
+          {sketchfabUid && (
+            <button
+              type="button"
+              onClick={() => setTab("sketchfab")}
+              className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                tab === "sketchfab"
+                  ? "bg-emerald-400 text-slate-950"
+                  : "border border-slate-700 bg-slate-900 text-emerald-300 hover:border-emerald-500"
+              }`}
+            >
+              3D / VR Mesh
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setTab("model3d")}
+            onClick={() => setTab("vr360")}
             className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
-              tab === "model3d"
+              tab === "vr360"
                 ? "bg-emerald-400 text-slate-950"
                 : "border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
             }`}
           >
-            360° 3D Architecture
+            360° VR Panorama
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("ar")}
+            className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+              tab === "ar"
+                ? "bg-violet-400 text-slate-950"
+                : "border border-slate-700 bg-slate-900 text-violet-300 hover:border-violet-400"
+            }`}
+          >
+            AR Camera Lens
           </button>
           <button
             type="button"
@@ -548,7 +350,7 @@ export default function LandmarkStudio3D({ place }: { place: StudioPlace }) {
                 : "border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
             }`}
           >
-            Satellite 3D Orbit
+            Satellite 3D
           </button>
           <button
             type="button"
@@ -559,51 +361,121 @@ export default function LandmarkStudio3D({ place }: { place: StudioPlace }) {
                 : "border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
             }`}
           >
-            Real Photos ({photos.length})
+            Photos ({photos.length})
           </button>
         </div>
-
-        <span className="text-[11px] text-slate-400">
-          {tab === "model3d"
-            ? "Drag to spin 360° · Scroll to zoom"
-            : tab === "satellite3d"
-            ? `${place.latitude.toFixed(4)}, ${place.longitude.toFixed(4)}`
-            : "Verified Wikimedia Commons"}
-        </span>
       </div>
 
-      {/* Viewport */}
-      <div className="relative h-[340px] sm:h-[370px] w-full bg-slate-950">
-        {tab === "model3d" && (
+      {/* Main Immersive Viewport */}
+      <div className="relative h-[350px] sm:h-[385px] w-full bg-slate-950">
+        {tab === "sketchfab" && sketchfabUid && (
+          <iframe
+            title={`${place.name} Interactive 3D / VR Model`}
+            src={`https://sketchfab.com/models/${sketchfabUid}/embed?autospin=0.35&autostart=1&ui_theme=dark&ui_infos=0`}
+            className="h-full w-full border-0"
+            allow="autoplay; fullscreen; xr-spatial-tracking"
+            allowFullScreen
+          />
+        )}
+
+        {tab === "vr360" && (
           <>
-            <div ref={canvasMountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
-            <div className="absolute right-3 top-3 flex flex-wrap gap-1.5">
+            <div ref={vrMountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
+            <div className="absolute left-3 top-3 rounded-full bg-slate-950/85 px-3 py-1 text-[11px] font-semibold text-emerald-300 backdrop-blur">
+              360° VR Photographic Dome · Drag to look all around
+            </div>
+            <div className="absolute right-3 top-3 flex gap-1.5">
               <button
                 type="button"
-                onClick={() => setAutoRotate((v) => !v)}
+                onClick={() => setAutoPan((v) => !v)}
                 className="rounded-lg border border-slate-700 bg-slate-950/85 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 backdrop-blur"
               >
-                {autoRotate ? "Pause Spin" : "Spin 360°"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setNightMode((v) => !v)}
-                className="rounded-lg border border-slate-700 bg-slate-950/85 px-2.5 py-1 text-[11px] font-semibold text-amber-300 backdrop-blur"
-              >
-                {nightMode ? "Day Light" : "Night Glow"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setWireframe((v) => !v)}
-                className="rounded-lg border border-slate-700 bg-slate-950/85 px-2.5 py-1 text-[11px] font-semibold text-sky-300 backdrop-blur"
-              >
-                {wireframe ? "Solid" : "Wireframe"}
+                {autoPan ? "Pause 360°" : "Auto Pan"}
               </button>
             </div>
-            <div className="pointer-events-none absolute bottom-2.5 left-3 rounded-lg bg-slate-950/80 px-2.5 py-1 text-[11px] text-slate-300">
-              MCP 3D Model: <span className="font-mono text-emerald-300">{bp.archetype}</span>
-            </div>
+            {vrLoadError && (
+              <div className="absolute inset-0 flex items-center justify-center bg-slate-950/90 p-6 text-center text-xs text-amber-300">
+                {vrLoadError}
+              </div>
+            )}
           </>
+        )}
+
+        {tab === "ar" && (
+          <div className="relative h-full w-full overflow-hidden bg-gradient-to-br from-slate-950 via-indigo-950/40 to-slate-950">
+            {/* Live Webcam / Rear Phone AR Feed */}
+            <video
+              ref={arVideoRef}
+              autoPlay
+              playsInline
+              muted
+              className={`h-full w-full object-cover ${arCameraActive ? "opacity-100" : "opacity-0"}`}
+            />
+            {!arCameraActive && photos[0] && (
+              // Ambient photographic AR depth stage behind translucent HUD before webcam starts
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={photos[0]}
+                alt={place.name}
+                className="absolute inset-0 h-full w-full object-cover opacity-35 blur-[2px]"
+              />
+            )}
+
+            {/* Spatial WebAR Telemetry HUD Overlay */}
+            <div className="absolute inset-0 flex flex-col justify-between p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="rounded-full border border-violet-400/50 bg-slate-950/80 px-3 py-1 text-[11px] font-semibold text-violet-200 backdrop-blur">
+                  AR SPATIAL HUD · {place.latitude.toFixed(4)}, {place.longitude.toFixed(4)}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => (arCameraActive ? stopArCamera() : void startArCamera())}
+                  className="rounded-full bg-violet-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 shadow-lg hover:bg-violet-300"
+                >
+                  {arCameraActive ? "Stop Camera" : "Activate Live Camera AR"}
+                </button>
+              </div>
+
+              {/* Floating AR Hologram Card */}
+              <div className="mx-auto w-full max-w-sm rounded-2xl border border-emerald-400/50 bg-slate-950/75 p-4 backdrop-blur-md shadow-2xl space-y-2">
+                <div className="flex items-center gap-3">
+                  {photos[0] && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={photos[0]}
+                      alt={place.name}
+                      className="h-14 w-20 rounded-xl border border-slate-700 object-cover"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      AR Landmark Lock · Verified GPS
+                    </div>
+                    <div className="truncate text-sm font-bold text-white">{place.name}</div>
+                    <div className="text-[11px] text-slate-300">{place.category}</div>
+                  </div>
+                </div>
+                {hotspots[activeHotspotIdx] && (
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-[11px] text-slate-200">
+                    <span className="font-semibold text-amber-300">
+                      {hotspots[activeHotspotIdx].label}:
+                    </span>{" "}
+                    {hotspots[activeHotspotIdx].detail}
+                  </div>
+                )}
+              </div>
+
+              {arError ? (
+                <div className="text-center text-[11px] text-amber-300 bg-slate-950/80 rounded-lg py-1 px-2">
+                  {arError}
+                </div>
+              ) : (
+                <div className="text-center text-[11px] text-slate-300">
+                  Point mobile or laptop camera to overlay landmark spatial markers live.
+                </div>
+              )}
+            </div>
+          </div>
         )}
 
         {tab === "satellite3d" && (
@@ -653,14 +525,14 @@ export default function LandmarkStudio3D({ place }: { place: StudioPlace }) {
               </>
             ) : (
               <div className="px-6 text-center text-xs text-slate-400">
-                No external photo URL returned for this spot — switch to 360° 3D Architecture or Satellite Orbit above.
+                No external photo URL returned for this spot — switch to Satellite 3D or AR Lens above.
               </div>
             )}
           </div>
         )}
       </div>
 
-      {/* Landmark Metadata & Clickable 3D Hotspots */}
+      {/* Landmark Metadata, Hotspots & Direct Sketchfab 3D Portal Link */}
       <div className="space-y-3 p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
@@ -679,7 +551,6 @@ export default function LandmarkStudio3D({ place }: { place: StudioPlace }) {
 
         <p className="text-sm leading-relaxed text-slate-300">{place.summary}</p>
 
-        {/* Thumbnail Strip so real photos stay visible right under the 3D model too */}
         {photos.length > 0 && tab !== "photos" && (
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
             {photos.map((url, idx) => (
@@ -699,7 +570,6 @@ export default function LandmarkStudio3D({ place }: { place: StudioPlace }) {
           </div>
         )}
 
-        {/* 3D Architectural Hotspots */}
         {hotspots.length > 0 && (
           <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/85 p-3">
             <div className="flex flex-wrap gap-1.5">
@@ -707,14 +577,11 @@ export default function LandmarkStudio3D({ place }: { place: StudioPlace }) {
                 <button
                   key={hs.label}
                   type="button"
-                  onClick={() => {
-                    setActiveHotspotIdx(idx);
-                    setTab("model3d");
-                  }}
+                  onClick={() => setActiveHotspotIdx(idx)}
                   className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
                     activeHotspotIdx === idx
-                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/50"
-                      : "bg-slate-900 text-slate-300 border border-slate-800 hover:border-slate-600"
+                      ? "border border-emerald-500/50 bg-emerald-500/20 text-emerald-300"
+                      : "border border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600"
                   }`}
                 >
                   {hs.label}
@@ -727,20 +594,30 @@ export default function LandmarkStudio3D({ place }: { place: StudioPlace }) {
           </div>
         )}
 
-        <div className="flex items-center justify-between pt-1 text-xs text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-400">
           <span>
             {place.order && place.order > 1
               ? `+${place.distance_from_prev_km} km (${place.transit_minutes} min ${place.transit_mode})`
               : place.guardrail_note || "Verified OpenStreetMap + Wikipedia coordinates"}
           </span>
-          <a
-            href={`https://www.openstreetmap.org/?mlat=${place.latitude}&mlon=${place.longitude}#map=17/${place.latitude}/${place.longitude}`}
-            target="_blank"
-            rel="noreferrer"
-            className="font-semibold text-sky-400 hover:text-sky-300"
-          >
-            Open on OSM ↗
-          </a>
+          <div className="flex items-center gap-3">
+            <a
+              href={`https://sketchfab.com/search?q=${encodeURIComponent(place.name)}&type=models`}
+              target="_blank"
+              rel="noreferrer"
+              className="font-semibold text-violet-300 hover:text-violet-200"
+            >
+              Sketchfab 3D ↗
+            </a>
+            <a
+              href={`https://www.openstreetmap.org/?mlat=${place.latitude}&mlon=${place.longitude}#map=17/${place.latitude}/${place.longitude}`}
+              target="_blank"
+              rel="noreferrer"
+              className="font-semibold text-sky-400 hover:text-sky-300"
+            >
+              OSM ↗
+            </a>
+          </div>
         </div>
       </div>
     </div>

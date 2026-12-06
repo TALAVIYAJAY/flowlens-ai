@@ -190,6 +190,12 @@ FLAGSHIP_CITY_LANDMARKS: dict[str, list[dict[str, Any]]] = {
         {"wiki": "Arc de Triomphe", "name": "Arc de Triomphe", "category": "Landmark & Heritage", "lat": 48.8738, "lng": 2.2950, "outdoor": True},
         {"wiki": "Sacré-Cœur, Paris", "name": "Sacré-Cœur Basilica", "category": "Nature & Viewpoint", "lat": 48.8867, "lng": 2.3431, "outdoor": True},
     ],
+    "agra": [
+        {"wiki": "Taj Mahal", "name": "Taj Mahal", "category": "Landmark & Heritage", "lat": 27.1751, "lng": 78.0421, "outdoor": True},
+        {"wiki": "Agra Fort", "name": "Agra Fort", "category": "Landmark & Heritage", "lat": 27.1795, "lng": 78.0211, "outdoor": True},
+        {"wiki": "Mehtab Bagh", "name": "Mehtab Bagh", "category": "Nature & Viewpoint", "lat": 27.1801, "lng": 78.0421, "outdoor": True},
+        {"wiki": "Itmad-ud-Daulah", "name": "Tomb of I'timād-ud-Daulah", "category": "Landmark & Heritage", "lat": 27.1929, "lng": 78.0309, "outdoor": True},
+    ],
 }
 
 WMO_WEATHER_LABELS: dict[int, str] = {
@@ -242,6 +248,7 @@ BLOCKED_POI_TERMS = (
 
 BLOCKED_IMAGE_TERMS = (
     ".svg",
+    ".pdf",
     "locator",
     "election",
     "constituency",
@@ -259,6 +266,15 @@ BLOCKED_IMAGE_TERMS = (
     "ambox",
     "crystal_clear",
 )
+
+VERIFIED_SKETCHFAB_UIDS: dict[str, str] = {
+    "taj mahal": "f5f69f1d7e764eecb2dafd948d6b9fde",
+    "notre-dame": "10fd888a98c249bd926d60e60c8266d2",
+    "notre dame": "10fd888a98c249bd926d60e60c8266d2",
+    "burj khalifa": "844f0c072a8e449aaa88c2e977a139e2",
+    "sensō-ji": "954b2ac9c2304d7f86b93f9a39bf7a59",
+    "senso-ji": "954b2ac9c2304d7f86b93f9a39bf7a59",
+}
 
 OUTDOOR_KEYWORDS = (
     "park",
@@ -348,13 +364,7 @@ def _infer_category(name: str, summary: str, osm_value: str | None = None) -> st
     return "City Landmark"
 
 
-def synthesize_landmark_3d_blueprint(
-    name: str,
-    category: str = "Landmark",
-    city: str = "",
-    summary: str = "",
-) -> dict[str, Any]:
-    """Build a detailed procedural Three.js architectural blueprint for any landmark."""
+def _compute_base_blueprint(name: str, category: str, city: str, summary: str) -> dict[str, Any]:
     blob = f"{name} {category} {city} {summary}".lower()
 
     if "hawa mahal" in blob:
@@ -540,6 +550,24 @@ def synthesize_landmark_3d_blueprint(
     }
 
 
+def synthesize_landmark_3d_blueprint(
+    name: str,
+    category: str = "Landmark",
+    city: str = "",
+    summary: str = "",
+    panorama_url: str | None = None,
+) -> dict[str, Any]:
+    """Build AR/VR spatial metadata + hotspots + verified Sketchfab UID if matched."""
+    bp = _compute_base_blueprint(name, category, city, summary)
+    blob = f"{name} {category} {city} {summary}".lower()
+    sketchfab_uid = next((uid for key, uid in VERIFIED_SKETCHFAB_UIDS.items() if key in blob), None)
+    if sketchfab_uid:
+        bp["sketchfab_uid"] = sketchfab_uid
+    if panorama_url:
+        bp["panorama_url"] = panorama_url
+    return bp
+
+
 def _interest_score(place: PlaceCandidate, interests: list[str]) -> float:
     score = 0.0
     if place.is_premium:
@@ -656,8 +684,8 @@ async def _fetch_commons_photos_for_landmark(
         "gsrsearch": f"{landmark_name} {city_name}",
         "gsrlimit": 6,
         "prop": "imageinfo",
-        "iiprop": "url",
-        "iiurlwidth": 960,
+        "iiprop": "url|size",
+        "iiurlwidth": 1600,
         "format": "json",
     }
     try:
@@ -723,7 +751,13 @@ async def _fetch_flagship_places(
         summary = str(page.get("extract") or "").strip()
         if not summary:
             summary = f"Premier {spec['category'].lower()} destination in {city_name}."
-        bp = synthesize_landmark_3d_blueprint(spec["name"], spec["category"], city_name, summary)
+        bp = synthesize_landmark_3d_blueprint(
+            "Hawa Mahal",
+            "Landmark & Heritage",
+            "Jaipur",
+            summary=summary,
+            panorama_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/1/17/Hawa_Mahal_in_Jaipur_in_2016_01.jpg/1920px-Hawa_Mahal_in_Jaipur_in_2016_01.jpg",
+        ) if spec["name"] == "Hawa Mahal" else synthesize_landmark_3d_blueprint(spec["name"], spec["category"], city_name, summary)
         results.append(
             PlaceCandidate(
                 place_id=f"flag-{city_key}-{idx + 1}",
@@ -889,7 +923,7 @@ async def fetch_real_places_async(
         limit=limit,
     )
     interest_key = "-".join(_slugify(i) for i in sorted(parsed.interests)) or "general"
-    cache_key = f"places:v3:{_slugify(parsed.city_name)}:{parsed.latitude:.2f}:{parsed.longitude:.2f}:{interest_key}:{parsed.limit}"
+    cache_key = f"places:v4:{_slugify(parsed.city_name)}:{parsed.latitude:.2f}:{parsed.longitude:.2f}:{interest_key}:{parsed.limit}"
     cached = db.get_cached_city_data(cache_key, max_age_hours=12)
     if cached and cached.get("ok"):
         return FetchPlacesSuccess(**cached)
