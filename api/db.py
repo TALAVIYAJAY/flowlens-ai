@@ -70,6 +70,8 @@ def init_tables(force: bool = False) -> dict[str, Any]:
                 role VARCHAR(32) NOT NULL DEFAULT 'pioneer',
                 created_at TIMESTAMPTZ DEFAULT NOW()
             );
+            ALTER TABLE {DB_SCHEMA}.fl_users
+                ADD COLUMN IF NOT EXISTS role VARCHAR(32) NOT NULL DEFAULT 'pioneer';
 
             CREATE TABLE IF NOT EXISTS {DB_SCHEMA}.fl_workspaces (
                 id SERIAL PRIMARY KEY,
@@ -175,6 +177,10 @@ def init_tables(force: bool = False) -> dict[str, Any]:
                 status VARCHAR(32) NOT NULL,
                 created_at TIMESTAMPTZ DEFAULT NOW()
             );
+            ALTER TABLE {DB_SCHEMA}.fl_payments
+                ADD COLUMN IF NOT EXISTS audit_id INTEGER;
+            ALTER TABLE {DB_SCHEMA}.fl_payments
+                DROP CONSTRAINT IF EXISTS fl_payments_audit_id_fkey;
             """
             cur.execute(ddl)
     finally:
@@ -197,7 +203,10 @@ def upsert_pi_user(pi_uid: str, username: str) -> dict[str, Any]:
                 """,
                 (pi_uid, username),
             )
-            return dict(cur.fetchone())
+            row = dict(cur.fetchone())
+            if row.get("amount_pi") is not None:
+                row["amount_pi"] = float(row["amount_pi"])
+            return row
 
 
 def get_or_create_workspace(user_id: int | None, name: str, city: str) -> dict[str, Any]:
@@ -224,7 +233,10 @@ def get_or_create_workspace(user_id: int | None, name: str, city: str) -> dict[s
                 """,
                 (user_id, name[:160], city[:120]),
             )
-            return dict(cur.fetchone())
+            row = dict(cur.fetchone())
+            if row.get("amount_pi") is not None:
+                row["amount_pi"] = float(row["amount_pi"])
+            return row
 
 
 def get_cached_spatial_data(cache_key: str, max_age_hours: int = 12) -> dict[str, Any] | None:
@@ -657,7 +669,10 @@ def record_monitor_sweep(
                 """,
                 (trigger_source, sites_checked, alerts_triggered, avg_drift_psi, duration_ms, Json(summary)),
             )
-            return dict(cur.fetchone())
+            row = dict(cur.fetchone())
+            if row.get("amount_pi") is not None:
+                row["amount_pi"] = float(row["amount_pi"])
+            return row
 
 
 def list_recent_sweeps(limit: int = 8) -> list[dict[str, Any]]:
@@ -704,7 +719,10 @@ def record_ml_eval_run(
                 """,
                 (model_version, rmse, r2, rag_precision, faithfulness, drift_psi, latency_ms, sample_count),
             )
-            return dict(cur.fetchone())
+            row = dict(cur.fetchone())
+            if row.get("amount_pi") is not None:
+                row["amount_pi"] = float(row["amount_pi"])
+            return row
 
 
 def get_mlops_summary() -> dict[str, Any]:
@@ -756,7 +774,10 @@ def record_payment_status(
                 """,
                 (payment_id, user_id, audit_id, amount_pi, txid, status),
             )
-            return dict(cur.fetchone())
+            row = dict(cur.fetchone())
+            if row.get("amount_pi") is not None:
+                row["amount_pi"] = float(row["amount_pi"])
+            return row
 
 
 def seed_public_sites_if_empty(generator_fn: Any) -> int:
