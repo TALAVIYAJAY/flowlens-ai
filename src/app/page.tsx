@@ -81,7 +81,7 @@ const FALLBACK_BUSINESSES: BusinessOption[] = [
 
 function UrbanTwinHomeInner() {
   const searchParams = useSearchParams();
-  const { user, sdkLoaded, connecting, connectPi } = usePi();
+  const { user, sdkLoaded, connecting, error: piError, connectPi } = usePi();
 
   const [showcaseCities, setShowcaseCities] = useState<ShowcaseCity[]>(FALLBACK_SHOWCASE);
   const [businessOptions, setBusinessOptions] = useState<BusinessOption[]>(FALLBACK_BUSINESSES);
@@ -371,6 +371,12 @@ function UrbanTwinHomeInner() {
               </button>
             </div>
           </div>
+
+          {piError && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-xs text-amber-200">
+              {piError}
+            </div>
+          )}
 
           {errorMsg && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-3 text-xs text-rose-200">

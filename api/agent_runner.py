@@ -404,7 +404,10 @@ async def analyze_site_async(
     geo = final_state["geo"] or {}
     sp = final_state["spatial"]
     ml = final_state["ml_result"]
-    bt = str(sp["business_type"])
+    raw_bt = sp["business_type"]
+    bt = raw_bt.value if hasattr(raw_bt, "value") else str(raw_bt)
+    if bt.startswith("BusinessType."):
+        bt = bt.split(".", 1)[1].lower()
     bt_label = BUSINESS_PROFILES.get(bt, {}).get("label", bt)
     site_label = (label or "").strip() or f"{geo.get('name', sp['city_name'])} · {bt_label}"
     total_ms = int((time.perf_counter() - started) * 1000)

@@ -114,6 +114,7 @@ export default function UrbanMap({
 
     let map: maplibregl.Map;
     try {
+      maplibregl.setWorkerUrl("/maplibre-gl-worker.mjs");
       map = new maplibregl.Map({
         container,
         style: buildStyle(mode),
@@ -144,7 +145,13 @@ export default function UrbanMap({
       map.remove();
       mapRef.current = null;
     };
-  }, [mode, center.latitude, center.longitude]);
+  }, [mode]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.flyTo({ center: [center.longitude, center.latitude], zoom: 14.0, essential: true });
+  }, [center.latitude, center.longitude]);
 
   // Sync candidate markers + nearby competitors / demand anchors
   useEffect(() => {

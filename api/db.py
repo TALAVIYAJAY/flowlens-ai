@@ -760,39 +760,55 @@ def record_payment_status(
 
 
 def seed_public_sites_if_empty(generator_fn: Any) -> int:
+    monitor_targets: list[tuple[int, int, int]] = []
     with get_conn() as conn:
         with conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(7484001);")
             cur.execute(f"SELECT COUNT(*) FROM {DB_SCHEMA}.fl_sites WHERE is_public = TRUE;")
             existing = int(cur.fetchone()[0])
             if existing > 0:
                 return 0
 
-    seeds = generator_fn()
-    count = 0
-    for idx, item in enumerate(seeds):
-        site_id = save_site_analysis(
-            workspace_id=None,
+            seeds = generator_fn()
+            for idx, item in enumerate(seeds):
+                cur.execute(
+                    f"""
+                    INSERT INTO {DB_SCHEMA}.fl_sites (
+                        workspace_id, user_id, city, country, business_type, label,
+                        latitude, longitude, viability_score, saturation_pct,
+                        break_even_months, cluster_label, analysis_data, is_public
+                    )
+                    VALUES (NULL, NULL, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE)
+                    RETURNING id;
+                    """,
+                    (
+                        item["city"],
+                        item["country"],
+                        item["business_type"],
+                        item["label"],
+                        item["latitude"],
+                        item["longitude"],
+                        item["viability_score"],
+                        item["saturation_pct"],
+                        item["break_even_months"],
+                        item["cluster_label"],
+                        Json(item["analysis_data"]),
+                    ),
+                )
+                site_id = int(cur.fetchone()[0])
+                if idx < 2:
+                    monitor_targets.append(
+                        (
+                            site_id,
+                            int(item["analysis_data"]["spatial_metrics"]["competitor_count"]),
+                            int(item["viability_score"]),
+                        )
+                    )
+    for site_id, comp_count, score in monitor_targets:
+        create_site_monitor(
+            site_id=site_id,
             user_id=None,
-            city=item["city"],
-            country=item["country"],
-            business_type=item["business_type"],
-            label=item["label"],
-            latitude=item["latitude"],
-            longitude=item["longitude"],
-            viability_score=item["viability_score"],
-            saturation_pct=item["saturation_pct"],
-            break_even_months=item["break_even_months"],
-            cluster_label=item["cluster_label"],
-            analysis_data=item["analysis_data"],
-            is_public=True,
+            last_competitor_count=comp_count,
+            last_score=score,
         )
-        # Attach starter Always-On Watchdog to top showcase sites
-        if idx < 2:
-            create_site_monitor(
-                site_id=site_id,
-                user_id=None,
-                last_competitor_count=item["analysis_data"]["spatial_metrics"]["competitor_count"],
-                last_score=item["viability_score"],
-            )
-        count += 1
-    return count
+    return len(seeds)
