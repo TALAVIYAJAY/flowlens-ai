@@ -382,7 +382,15 @@ def hybrid_search_benchmarks(
                     (query_text, business_type, business_type, limit),
                 )
             rows = cur.fetchall()
-            return [dict(r) for r in rows]
+            out = []
+            for r in rows:
+                d = dict(r)
+                if d.get("cosine_sim") is not None:
+                    d["cosine_sim"] = float(d["cosine_sim"])
+                if d.get("rrf_score") is not None:
+                    d["rrf_score"] = float(d["rrf_score"])
+                out.append(d)
+            return out
 
 
 def save_site_analysis(
