@@ -1,42 +1,17 @@
-# FlowLens AI — 3D Visual City & Travel Flow Platform (MCP + Pi Network)
+# FlowLens UrbanTwin — AI Micro-Location, ML & LangGraph MCP Platform
 
 Live App: https://useflowlens.vercel.app
 
-FlowLens AI lets travelers explore any city as an interactive **3D building fly-through** backed by a **real autonomous Gemini + Model Context Protocol (MCP) tool-calling pipeline**, live **Open-Meteo** geocoding and weather forecasts, real **Wikipedia GeoSearch** landmark photography (via direct URLs — zero binary image storage), **Photon OpenStreetMap** discovery, deterministic spatial guardrails, and **Pi Network Testnet Experience Passes**.
+**FlowLens UrbanTwin** is an AI-powered micro-location & local business feasibility platform built for **Pi Network**, **Neon PostgreSQL (`pgvector`)**, **LangGraph**, **NumPy ML**, **MCP**, **MLOps**, and **n8n**.
+
+Users tap any city intersection on an interactive **ESRI Street / Satellite Map** and select a business model (`Specialty Cafe`, `EV Charging Hub`, `Boutique Gym`, `Pharmacy`, `Pi Retail Outlet`) — **zero link pasting or file uploads required** — to compare up to 3 candidate sites side-by-side.
 
 ---
 
-## Key Features
+## Core AI / ML / MLOps Architecture
 
-- **Interactive 3D City Map (`MapLibre GL JS` + `OpenFreeMap`)**: Smooth `flyTo` transitions across extruded 3D city buildings with numbered clickable stops, glowing route trails, and Play / Pause 3D Fly-Through tour controls.
-- **Autonomous Gemini Function-Calling + Typed MCP Server**:
-  - Local/stdio MCP Server (`mcp_server/server.py` using `mcp-2.3.0` `MCPServer`)
-  - Stateless Remote HTTP JSON-RPC 2.0 MCP Server at `POST /api/py/mcp` (`initialize`, `tools/list`, `tools/call`)
-  - Tools: `geocode_destination`, `fetch_real_places`, `get_live_weather`, `validate_route_flow`, `search_community_trips`
-- **Deterministic Spatial & Weather Guardrails (`mcp_server/guardrails.py`)**:
-  - Haversine great-circle distance & transit estimation
-  - Coordinate snapping to verified POI candidates (`0%` out-of-bounds hallucinated coordinates)
-  - Weather-aware `CAUTION` flags when Day 1 rain probability is `>= 50%` on outdoor stops
-  - `HUMAN_CHECK` verification badges for museums, palaces, forts, and reservations
-- **Zero-Image & Zero-Chat Storage**: No image files or chat logs are stored; only structured route JSON and short-lived external API metadata caches live in PostgreSQL (`fl_city_cache`, `fl_trips`, `fl_bookings`).
-- **Pi Testnet Experience Passes**: Contextual local experience passes can be reserved immediately in Testnet Demo mode (`POST /api/py/bookings/preview`) with Pi Auth & live payment routes (`/api/py/auth/pi`, `/api/py/payments/approve`, `/api/py/payments/complete`) ready for `PI_API_KEY`.
-
----
-
-## Local Development
-
-```powershell
-# 1. Start FastAPI backend
-.venv\Scripts\python.exe -m uvicorn api.index:app --reload --port 8000
-
-# 2. Start Next.js frontend
-npm run dev
-```
-
-Run offline & Remote MCP evaluation suite:
-
-```powershell
-.venv\Scripts\python.exe -m evals.run_evals
-# Optional live API + Gemini E2E suite:
-.venv\Scripts\python.exe -m evals.run_evals --live
-```
+- **Pure-NumPy Machine Learning Engine (`mcp_server/ml_engine.py`):** Closed-form **Ridge Regression** (`RMSE`, `R²`, Feature Importance attributions), **K-Means Catchment Clustering**, and **Population Stability Index (`PSI`)** data-drift monitoring + deterministic saturation guardrails.
+- **Hybrid RAG (`Neon pgvector` + `tsvector` BM25 RRF in `api/db.py` & `mcp_server/rag.py`):** Reciprocal Rank Fusion over dense vector embeddings and full-text lexical search across urban retail benchmarks.
+- **LangGraph Cyclic State Machine (`api/agent_runner.py`):** `spatial_collector -> ml_site_scorer -> hybrid_rag -> strategy_planner -> saturation_critic` with automatic loopback when competitor saturation lacks differentiation.
+- **Always-On 24/7 Watchdog & MLOps Observatory (`/mlops`, `/api/py/agent/tick`):** Scheduled Vercel Cron & manual sweeps tracking competitor changes and model/data drift, paired with downloadable **`n8n` JSON workflows**.
+- **Typed MCP Server (`mcp_server/server.py` + `POST /api/py/mcp`)** & **Pi Network Auth / Testnet Payments (`api/pi_client.py`, `src/components/PiProvider.tsx`)**.

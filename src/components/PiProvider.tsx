@@ -2,13 +2,19 @@
 
 import React, { createContext, useContext, useEffect, useState } from "react";
 
+type IncompletePiPayment = {
+  identifier?: string;
+  transaction?: { txid?: string } | null;
+  metadata?: Record<string, unknown>;
+};
+
 declare global {
   interface Window {
     Pi?: {
       init: (opts: { version: string; sandbox: boolean }) => void;
       authenticate: (
         scopes: string[],
-        onIncompletePaymentFound: (payment: unknown) => void
+        onIncompletePaymentFound: (payment: IncompletePiPayment) => void
       ) => Promise<{ accessToken: string; user: { uid: string; username: string } }>;
       createPayment: (
         paymentData: {
@@ -40,7 +46,7 @@ type PiContextValue = {
   error: string | null;
   connectPi: () => Promise<PiUser | null>;
   payForProPack: (
-    auditId: number,
+    siteId: number,
     onSuccess: () => void,
     onMessage: (msg: string) => void
   ) => Promise<void>;
@@ -54,6 +60,21 @@ const PiContext = createContext<PiContextValue>({
   connectPi: async () => null,
   payForProPack: async () => {},
 });
+
+async function recoverIncompletePayment(payment: IncompletePiPayment) {
+  const paymentId = payment?.identifier;
+  const txid = payment?.transaction?.txid;
+  if (!paymentId || !txid) return;
+  try {
+    await fetch("/api/py/payments/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ payment_id: paymentId, txid }),
+    });
+  } catch {
+    // Ignore background recovery failure; user can retry payment cleanly.
+  }
+}
 
 export function PiProvider({ children }: { children: React.ReactNode }) {
   const [sdkLoaded, setSdkLoaded] = useState(false);
@@ -72,8 +93,10 @@ export function PiProvider({ children }: { children: React.ReactNode }) {
     const tryInit = () => {
       if (typeof window !== "undefined" && window.Pi) {
         try {
-          const sandbox = process.env.NEXT_PUBLIC_PI_SANDBOX !== "false";
-          window.Pi.init({ version: "2.0", sandbox });
+          const isSandboxHost =
+            window.location.hostname.includes("sandbox.minepi.com") ||
+            process.env.NEXT_PUBLIC_PI_SANDBOX !== "false";
+          window.Pi.init({ version: "2.0", sandbox: isSandboxHost });
           setSdkLoaded(true);
           return true;
         } catch {
@@ -94,13 +117,15 @@ export function PiProvider({ children }: { children: React.ReactNode }) {
   const connectPi = async (): Promise<PiUser | null> => {
     setError(null);
     if (typeof window === "undefined" || !window.Pi) {
-      setError("Open inside Pi Browser to sign in with Pi Authentication.");
+      setError("Open inside Pi Browser or Pi Sandbox to sign in with Pi Authentication.");
       return null;
     }
 
     setConnecting(true);
     try {
-      const auth = await window.Pi.authenticate(["username", "payments"], () => {});
+      const auth = await window.Pi.authenticate(["username", "payments"], (incomplete) => {
+        void recoverIncompletePayment(incomplete);
+      });
       const res = await fetch("/api/py/auth/pi", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -121,7 +146,7 @@ export function PiProvider({ children }: { children: React.ReactNode }) {
       setError(
         err instanceof Error
           ? err.message
-          : "Pi Authentication works inside the Pi Browser app."
+          : "Pi Authentication works inside Pi Browser or Pi Sandbox."
       );
       return null;
     } finally {
@@ -130,12 +155,12 @@ export function PiProvider({ children }: { children: React.ReactNode }) {
   };
 
   const payForProPack = async (
-    auditId: number,
+    siteId: number,
     onSuccess: () => void,
     onMessage: (msg: string) => void
   ) => {
     if (typeof window === "undefined" || !window.Pi) {
-      onMessage("Open inside Pi Browser to run live 0.05 Testnet Pi payments.");
+      onMessage("Open inside Pi Browser or Pi Sandbox to pay 0.05 Test-Pi.");
       return;
     }
 
@@ -151,8 +176,8 @@ export function PiProvider({ children }: { children: React.ReactNode }) {
     window.Pi.createPayment(
       {
         amount: 0.05,
-        memo: `FlowLens AI Pro Blueprint #${auditId}`,
-        metadata: { audit_id: auditId, user_id: activeUser.id },
+        memo: `FlowLens UrbanTwin Pro Pack #${siteId}`,
+        metadata: { audit_id: siteId, user_id: activeUser.id },
       },
       {
         onReadyForServerApproval: async (paymentId: string) => {
@@ -161,14 +186,14 @@ export function PiProvider({ children }: { children: React.ReactNode }) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               payment_id: paymentId,
-              audit_id: auditId,
+              audit_id: siteId,
               user_id: activeUser?.id ?? null,
               amount_pi: 0.05,
             }),
           });
           if (!res.ok) {
             const err = await res.json();
-            onMessage(err?.detail?.message || "Server approval failed (check PI_API_KEY).");
+            onMessage(err?.detail?.message || "Server approval failed (verify PI_API_KEY).");
           }
         },
         onReadyForServerCompletion: async (paymentId: string, txid: string) => {
@@ -178,16 +203,16 @@ export function PiProvider({ children }: { children: React.ReactNode }) {
             body: JSON.stringify({
               payment_id: paymentId,
               txid,
-              audit_id: auditId,
+              audit_id: siteId,
               user_id: activeUser?.id ?? null,
             }),
           });
           if (res.ok) {
             onSuccess();
-            onMessage("0.05 Testnet Pi payment completed — Pro Pack unlocked!");
+            onMessage("0.05 Test-Pi payment settled on-chain — Pro Comparison & Watchdog Pack unlocked!");
           } else {
             const err = await res.json();
-            onMessage(err?.detail?.message || "Payment completion check failed.");
+            onMessage(err?.detail?.message || "Payment completion verification failed.");
           }
         },
         onCancel: () => onMessage("Pi payment cancelled."),

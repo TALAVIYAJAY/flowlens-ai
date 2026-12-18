@@ -1,4 +1,4 @@
-"""Strict Pydantic schemas and recoverable error contracts for FlowLens 3D Travel MCP tools."""
+"""Strict Pydantic schemas and recoverable error contracts for FlowLens UrbanTwin MCP tools."""
 
 from __future__ import annotations
 
@@ -8,6 +8,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
+class BusinessType(str, Enum):
+    CAFE = "cafe"
+    EV_STATION = "ev_station"
+    GYM = "gym"
+    PHARMACY = "pharmacy"
+    RETAIL_SHOP = "retail_shop"
+
+
 class GuardrailStatus(str, Enum):
     CLEAR = "CLEAR"
     CAUTION = "CAUTION"
@@ -15,7 +23,7 @@ class GuardrailStatus(str, Enum):
 
 
 class ToolError(BaseModel):
-    """Structured error returned so AI agents can recover cleanly."""
+    """Structured error returned so autonomous agents recover cleanly."""
 
     ok: Literal[False] = False
     error_code: str
@@ -24,11 +32,7 @@ class ToolError(BaseModel):
 
 
 class GeocodeInput(BaseModel):
-    city_query: str = Field(
-        min_length=2,
-        max_length=120,
-        description="City or destination name to geocode (e.g. 'Jaipur', 'Tokyo', 'Paris').",
-    )
+    city_query: str = Field(min_length=2, max_length=120)
 
 
 class GeocodeSuccess(BaseModel):
@@ -40,119 +44,71 @@ class GeocodeSuccess(BaseModel):
     timezone: str = "UTC"
 
 
-class FetchPlacesInput(BaseModel):
-    city_name: str = Field(min_length=2, max_length=120)
-    latitude: float = Field(ge=-90.0, le=90.0)
-    longitude: float = Field(ge=-180.0, le=180.0)
-    interests: list[str] = Field(
-        default_factory=lambda: ["landmarks", "food"],
-        description="Categories like landmarks, food, culture, nature, stays.",
-    )
-    limit: int = Field(default=10, ge=3, le=20)
-
-
-class PlaceCandidate(BaseModel):
-    place_id: str
+class NearbyPlace(BaseModel):
     name: str
-    category: str
+    kind: str
+    role: Literal["competitor", "demand_anchor"]
+    distance_m: int
     latitude: float
     longitude: float
-    summary: str
-    photo_url: str | None = None
-    photos: list[str] = Field(default_factory=list)
-    blueprint_3d: dict[str, Any] | None = None
-    source: Literal["wikipedia", "openstreetmap", "photon_osm", "curated"]
-    is_outdoor: bool = False
-    is_premium: bool = True
 
 
-class FetchPlacesSuccess(BaseModel):
+class SpatialScanInput(BaseModel):
+    city_name: str = Field(min_length=2, max_length=120)
+    business_type: BusinessType = BusinessType.CAFE
+    latitude: float = Field(ge=-90.0, le=90.0)
+    longitude: float = Field(ge=-180.0, le=180.0)
+    radius_m: int = Field(default=1200, ge=300, le=5000)
+
+
+class SpatialScanSuccess(BaseModel):
     ok: Literal[True] = True
     city_name: str
-    places: list[PlaceCandidate]
-
-
-class WeatherInput(BaseModel):
-    latitude: float = Field(ge=-90.0, le=90.0)
-    longitude: float = Field(ge=-180.0, le=180.0)
-    days: int = Field(default=3, ge=1, le=5)
-
-
-class WeatherDay(BaseModel):
-    date: str
-    temp_max_c: float
-    temp_min_c: float
-    rain_probability: int
-    condition: str
-
-
-class WeatherSuccess(BaseModel):
-    ok: Literal[True] = True
-    days: list[WeatherDay]
-    summary: str
-
-
-class ProposedStop(BaseModel):
-    place_id: str = ""
-    name: str
-    category: str = "landmark"
-    day: int = Field(default=1, ge=1, le=5)
-    time_slot: str = Field(default="Morning")
-    latitude: float = Field(ge=-90.0, le=90.0)
-    longitude: float = Field(ge=-180.0, le=180.0)
-    why_visit: str
-    photo_url: str | None = None
-    photos: list[str] = Field(default_factory=list)
-    blueprint_3d: dict[str, Any] | None = None
-    is_outdoor: bool = False
-    is_premium: bool = True
-
-
-class ValidatedStop(BaseModel):
-    order: int
-    place_id: str
-    name: str
-    category: str
-    day: int
-    time_slot: str
+    business_type: BusinessType
     latitude: float
     longitude: float
-    why_visit: str
-    photo_url: str | None = None
-    photos: list[str] = Field(default_factory=list)
-    blueprint_3d: dict[str, Any] | None = None
-    is_outdoor: bool
-    is_premium: bool = True
-    distance_from_prev_km: float
-    transit_minutes: int
-    transit_mode: str
-    guardrail_status: GuardrailStatus
-    guardrail_note: str
+    competitor_count: int
+    nearest_competitor_m: int
+    demand_anchor_count: int
+    transit_count: int
+    rain_probability_avg: int
+    temp_max_c: float
+    nearby_places: list[NearbyPlace]
 
 
-class Landmark3DBlueprintInput(BaseModel):
-    name: str = Field(min_length=2, max_length=120)
-    category: str = Field(default="Landmark", max_length=80)
-    city: str = Field(default="", max_length=80)
-    summary: str = Field(default="", max_length=400)
+class FeatureContribution(BaseModel):
+    feature: str
+    value: str
+    impact_pts: float
+    direction: Literal["positive", "negative", "neutral"]
 
 
-class ValidateRouteInput(BaseModel):
-    city_center_lat: float = Field(ge=-90.0, le=90.0)
-    city_center_lng: float = Field(ge=-180.0, le=180.0)
-    stops: list[ProposedStop] = Field(min_length=1, max_length=12)
-    rain_probability_day1: int = Field(default=0, ge=0, le=100)
-
-
-class ValidateRouteSuccess(BaseModel):
+class MLScoringSuccess(BaseModel):
     ok: Literal[True] = True
-    readiness_score: int = Field(ge=0, le=100)
-    total_distance_km: float
-    total_transit_minutes: int
-    caution_count: int
-    validated_stops: list[ValidatedStop]
+    viability_score: int = Field(ge=0, le=100)
+    saturation_pct: int = Field(ge=0, le=100)
+    break_even_months: int = Field(ge=3, le=36)
+    cluster_label: str
+    rmse: float
+    r2: float
+    drift_psi: float
+    feature_contributions: list[FeatureContribution]
+    guardrail_status: GuardrailStatus
+    guardrail_notes: list[str]
 
 
-class SearchTripsInput(BaseModel):
+class AnalyzeSiteRequest(BaseModel):
+    city: str = Field(default="Jaipur", min_length=2, max_length=80)
+    business_type: BusinessType = BusinessType.CAFE
+    latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    label: str = Field(default="", max_length=160)
+    workspace_id: int | None = None
+    user_id: int | None = None
+    publish: bool = False
+    skip_llm: bool = False
+
+
+class SearchSitesInput(BaseModel):
     query: str = Field(default="", max_length=120)
     limit: int = Field(default=12, ge=1, le=50)

@@ -1,251 +1,71 @@
 [
   {
-    "id": "jaipur-compact-clear",
-    "city_center_lat": 26.9196,
-    "city_center_lng": 75.7878,
-    "rain_probability_day1": 5,
-    "expect_ok": true,
-    "min_score": 90,
-    "max_cautions": 0,
-    "stops": [
-      {
-        "place_id": "j1",
-        "name": "Johari Bazaar",
-        "category": "Food & Street Life",
-        "day": 1,
-        "time_slot": "09:00 AM",
-        "latitude": 26.9199,
-        "longitude": 75.8266,
-        "why_visit": "Historic jewelry and street snack lanes.",
-        "is_outdoor": true
-      },
-      {
-        "place_id": "j2",
-        "name": "Bapu Bazaar",
-        "category": "Food & Street Life",
-        "day": 1,
-        "time_slot": "11:00 AM",
-        "latitude": 26.9175,
-        "longitude": 75.8229,
-        "why_visit": "Textiles and colorful sandstone gates.",
-        "is_outdoor": true
-      }
-    ]
+    "id": "cafe-underserved-hotspot",
+    "business_type": "cafe",
+    "competitor_count": 1,
+    "nearest_competitor_m": 620,
+    "demand_anchor_count": 9,
+    "transit_count": 4,
+    "rain_probability_avg": 10,
+    "min_score": 78,
+    "expect_cluster": "Underserved Hotspot",
+    "expect_status": "CLEAR"
   },
   {
-    "id": "jaipur-rain-caution-outdoor",
-    "city_center_lat": 26.9196,
-    "city_center_lng": 75.7878,
-    "rain_probability_day1": 75,
-    "expect_ok": true,
-    "expect_stop_statuses": ["CAUTION", "HUMAN_CHECK"],
-    "min_cautions": 1,
-    "stops": [
-      {
-        "place_id": "j3",
-        "name": "Jal Mahal Promenade",
-        "category": "Nature & Viewpoint",
-        "day": 1,
-        "time_slot": "09:00 AM",
-        "latitude": 26.9530,
-        "longitude": 75.8462,
-        "why_visit": "Open waterfront promenade.",
-        "is_outdoor": true
-      },
-      {
-        "place_id": "j4",
-        "name": "Albert Hall Museum",
-        "category": "Museum & Art",
-        "day": 1,
-        "time_slot": "11:30 AM",
-        "latitude": 26.9116,
-        "longitude": 75.8194,
-        "why_visit": "Indo-Saracenic indoor gallery.",
-        "is_outdoor": false
-      }
-    ]
+    "id": "cafe-saturated-red-ocean",
+    "business_type": "cafe",
+    "competitor_count": 8,
+    "nearest_competitor_m": 95,
+    "demand_anchor_count": 3,
+    "transit_count": 1,
+    "rain_probability_avg": 20,
+    "max_score": 58,
+    "min_saturation": 75,
+    "expect_cluster": "Saturated Red-Ocean",
+    "expect_status": "CAUTION"
   },
   {
-    "id": "jaipur-day2-rain-does-not-flag-day1",
-    "city_center_lat": 26.9196,
-    "city_center_lng": 75.7878,
-    "rain_probability_day1": 80,
-    "expect_ok": true,
-    "expect_stop_statuses": ["HUMAN_CHECK", "CLEAR"],
-    "max_cautions": 0,
-    "stops": [
-      {
-        "place_id": "j5",
-        "name": "City Museum Gallery",
-        "category": "Museum & Art",
-        "day": 1,
-        "time_slot": "10:00 AM",
-        "latitude": 26.9255,
-        "longitude": 75.8236,
-        "why_visit": "Indoor royal textile collection.",
-        "is_outdoor": false
-      },
-      {
-        "place_id": "j6",
-        "name": "Central Park Walk",
-        "category": "Nature & Viewpoint",
-        "day": 2,
-        "time_slot": "09:00 AM",
-        "latitude": 26.9041,
-        "longitude": 75.8058,
-        "why_visit": "Morning green trail on Day 2.",
-        "is_outdoor": true
-      }
-    ]
+    "id": "ev-station-high-transit",
+    "business_type": "ev_station",
+    "competitor_count": 1,
+    "nearest_competitor_m": 800,
+    "demand_anchor_count": 7,
+    "transit_count": 5,
+    "rain_probability_avg": 12,
+    "min_score": 76,
+    "expect_cluster": "Underserved Hotspot",
+    "expect_status": "CLEAR"
   },
   {
-    "id": "tokyo-long-hop-caution",
-    "city_center_lat": 35.6895,
-    "city_center_lng": 139.6917,
-    "rain_probability_day1": 10,
-    "expect_ok": true,
-    "expect_stop_statuses": ["CLEAR", "CAUTION"],
-    "min_cautions": 1,
-    "stops": [
-      {
-        "place_id": "t1",
-        "name": "Asakusa Promenade",
-        "category": "Food & Street Life",
-        "day": 1,
-        "time_slot": "09:00 AM",
-        "latitude": 35.7120,
-        "longitude": 139.7966,
-        "why_visit": "Riverside walk in Sumida.",
-        "is_outdoor": true
-      },
-      {
-        "place_id": "t2",
-        "name": "Mitaka Ghibli Woods",
-        "category": "Nature & Viewpoint",
-        "day": 1,
-        "time_slot": "03:00 PM",
-        "latitude": 35.6962,
-        "longitude": 139.5704,
-        "why_visit": "Far western park over 20 km away.",
-        "is_outdoor": true
-      }
-    ]
+    "id": "gym-low-footfall-isolated",
+    "business_type": "gym",
+    "competitor_count": 0,
+    "nearest_competitor_m": 1200,
+    "demand_anchor_count": 1,
+    "transit_count": 0,
+    "rain_probability_avg": 15,
+    "expect_cluster": "Isolated Low-Footfall",
+    "expect_status": "CAUTION"
   },
   {
-    "id": "hallucinated-out-of-bounds-rejected",
-    "city_center_lat": 26.9196,
-    "city_center_lng": 75.7878,
-    "rain_probability_day1": 0,
-    "expect_ok": false,
-    "expect_error_code": "COORDINATE_OUT_OF_BOUNDS",
-    "stops": [
-      {
-        "place_id": "bad1",
-        "name": "Hawa Mahal",
-        "category": "Landmark",
-        "day": 1,
-        "time_slot": "09:00 AM",
-        "latitude": 26.9239,
-        "longitude": 75.8267,
-        "why_visit": "Valid Jaipur landmark.",
-        "is_outdoor": true
-      },
-      {
-        "place_id": "bad2",
-        "name": "Mumbai Gateway",
-        "category": "Landmark",
-        "day": 1,
-        "time_slot": "01:00 PM",
-        "latitude": 18.9220,
-        "longitude": 72.8347,
-        "why_visit": "Over 900 km away hallucinated coordinate.",
-        "is_outdoor": true
-      }
-    ]
+    "id": "pharmacy-rain-resilience-check",
+    "business_type": "pharmacy",
+    "competitor_count": 2,
+    "nearest_competitor_m": 310,
+    "demand_anchor_count": 6,
+    "transit_count": 3,
+    "rain_probability_avg": 68,
+    "min_score": 65,
+    "expect_status": "CAUTION"
   },
   {
-    "id": "route-too-short-rejected",
-    "city_center_lat": 48.8566,
-    "city_center_lng": 2.3522,
-    "rain_probability_day1": 15,
-    "expect_ok": false,
-    "expect_error_code": "ROUTE_TOO_SHORT",
-    "stops": [
-      {
-        "place_id": "p1",
-        "name": "Louvre Museum",
-        "category": "Museum",
-        "day": 1,
-        "time_slot": "10:00 AM",
-        "latitude": 48.8606,
-        "longitude": 2.3376,
-        "why_visit": "Single stop only.",
-        "is_outdoor": false
-      }
-    ]
-  },
-  {
-    "id": "walk-transit-mode-detection",
-    "city_center_lat": 48.8566,
-    "city_center_lng": 2.3522,
-    "rain_probability_day1": 10,
-    "expect_ok": true,
-    "expect_transit_modes": ["Start", "Walk"],
-    "stops": [
-      {
-        "place_id": "p2",
-        "name": "Louvre Museum",
-        "category": "Museum",
-        "day": 1,
-        "time_slot": "09:30 AM",
-        "latitude": 48.8606,
-        "longitude": 2.3376,
-        "why_visit": "Courtyard start.",
-        "is_outdoor": false
-      },
-      {
-        "place_id": "p3",
-        "name": "Musée d'Orsay",
-        "category": "Museum",
-        "day": 1,
-        "time_slot": "01:30 PM",
-        "latitude": 48.8600,
-        "longitude": 2.3266,
-        "why_visit": "Quick bridge walk.",
-        "is_outdoor": false
-      }
-    ]
-  },
-  {
-    "id": "cab-transit-mode-detection",
-    "city_center_lat": 25.2048,
-    "city_center_lng": 55.2708,
-    "rain_probability_day1": 0,
-    "expect_ok": true,
-    "expect_transit_modes": ["Start", "Cab / Transit"],
-    "stops": [
-      {
-        "place_id": "d1",
-        "name": "Al Fahidi Creek",
-        "category": "Heritage",
-        "day": 1,
-        "time_slot": "09:30 AM",
-        "latitude": 25.2637,
-        "longitude": 55.2972,
-        "why_visit": "Old Dubai.",
-        "is_outdoor": true
-      },
-      {
-        "place_id": "d2",
-        "name": "Burj Khalifa",
-        "category": "Skyscraper",
-        "day": 1,
-        "time_slot": "05:00 PM",
-        "latitude": 25.1972,
-        "longitude": 55.2744,
-        "why_visit": "Downtown skyline.",
-        "is_outdoor": false
-      }
-    ]
+    "id": "retail-shop-balanced-hub",
+    "business_type": "retail_shop",
+    "competitor_count": 6,
+    "nearest_competitor_m": 250,
+    "demand_anchor_count": 8,
+    "transit_count": 4,
+    "rain_probability_avg": 10,
+    "expect_cluster": "Balanced Growth Hub"
   }
 ]

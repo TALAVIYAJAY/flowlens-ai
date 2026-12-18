@@ -1,9 +1,13 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import TripResults, { type TripResult } from "@/components/TripResults";
+import SiteAnalysisPanel, {
+  type CandidateSlotEntry,
+  type SiteAnalysisResult,
+} from "@/components/SiteAnalysisPanel";
+import UrbanMap from "@/components/UrbanMap";
 import { usePi } from "@/components/PiProvider";
 
 type ShowcaseCity = {
@@ -11,225 +15,216 @@ type ShowcaseCity = {
   label: string;
   city: string;
   country: string;
-  days: number;
-  interests: string[];
+  latitude: number;
+  longitude: number;
+  business_type: string;
   subtitle: string;
   badge: string;
 };
 
+type BusinessOption = { id: string; label: string };
+
 const FALLBACK_SHOWCASE: ShowcaseCity[] = [
   {
-    id: "jaipur-heritage",
-    label: "Jaipur in 3D",
+    id: "jaipur-cscheme",
+    label: "Jaipur (C-Scheme)",
     city: "Jaipur",
     country: "India",
-    days: 2,
-    interests: ["Culture & Landmarks", "Food & Cafes", "Hidden Gems"],
-    subtitle: "Pink City forts, stepwells & bazaar chai route",
-    badge: "Heritage Flow",
+    latitude: 26.9065,
+    longitude: 75.8025,
+    business_type: "cafe",
+    subtitle: "High-footfall college, office & boutique boulevard",
+    badge: "Cafe Spot",
   },
   {
-    id: "tokyo-skyline",
-    label: "Tokyo Skyline",
-    city: "Tokyo",
-    country: "Japan",
-    days: 2,
-    interests: ["Nightlife & Streets", "Food & Cafes", "Nature & Views"],
-    subtitle: "Shrines, neon alleys & rooftop observation flow",
-    badge: "Urban Lens",
+    id: "bengaluru-indiranagar",
+    label: "Bengaluru (100ft Rd)",
+    city: "Bengaluru",
+    country: "India",
+    latitude: 12.9784,
+    longitude: 77.6408,
+    business_type: "ev_station",
+    subtitle: "Dense tech-commuter & arterial EV corridor",
+    badge: "EV Hub",
   },
   {
-    id: "dubai-creek",
-    label: "Dubai Creek & Frame",
+    id: "austin-downtown",
+    label: "Austin (Congress Ave)",
+    city: "Austin",
+    country: "United States",
+    latitude: 30.2672,
+    longitude: -97.7431,
+    business_type: "gym",
+    subtitle: "Mixed residential towers & tech office core",
+    badge: "Fitness",
+  },
+  {
+    id: "dubai-bay",
+    label: "Dubai (Business Bay)",
     city: "Dubai",
     country: "UAE",
-    days: 2,
-    interests: ["Culture & Landmarks", "Nature & Views", "Nightlife & Streets"],
-    subtitle: "Old creek abra boats, souks & modern skyline",
-    badge: "Contrast Tour",
-  },
-  {
-    id: "paris-seine",
-    label: "Paris Left Bank",
-    city: "Paris",
-    country: "France",
-    days: 2,
-    interests: ["Museums & Art", "Food & Cafes", "Culture & Landmarks"],
-    subtitle: "Riverside museums, bookshops & cafe terraces",
-    badge: "Art Walk",
+    latitude: 25.1865,
+    longitude: 55.2747,
+    business_type: "retail_shop",
+    subtitle: "Metro-linked commercial towers & retail plaza",
+    badge: "Pi Shop",
   },
 ];
 
-const FALLBACK_INTERESTS = [
-  "Culture & Landmarks",
-  "Food & Cafes",
-  "Nature & Views",
-  "Museums & Art",
-  "Nightlife & Streets",
-  "Hidden Gems",
+const FALLBACK_BUSINESSES: BusinessOption[] = [
+  { id: "cafe", label: "Specialty Cafe & Bakery" },
+  { id: "ev_station", label: "EV Fast-Charging Hub" },
+  { id: "gym", label: "Boutique Fitness Studio" },
+  { id: "pharmacy", label: "Neighborhood Pharmacy" },
+  { id: "retail_shop", label: "Pi Merchant Retail Outlet" },
 ];
 
-function HomePlannerInner() {
+function UrbanTwinHomeInner() {
   const searchParams = useSearchParams();
   const { user, sdkLoaded, connecting, connectPi } = usePi();
 
   const [showcaseCities, setShowcaseCities] = useState<ShowcaseCity[]>(FALLBACK_SHOWCASE);
-  const [interestOptions, setInterestOptions] = useState<string[]>(FALLBACK_INTERESTS);
+  const [businessOptions, setBusinessOptions] = useState<BusinessOption[]>(FALLBACK_BUSINESSES);
 
-  const [destination, setDestination] = useState("Jaipur");
-  const [days, setDays] = useState(2);
-  const [selectedInterests, setSelectedInterests] = useState<string[]>([
-    "Culture & Landmarks",
-    "Food & Cafes",
-  ]);
-  const [pace, setPace] = useState("balanced");
-
+  const [city, setCity] = useState("Jaipur");
+  const [businessType, setBusinessType] = useState("cafe");
+  const [compareSlot, setCompareSlot] = useState<number>(1);
+  const [entries, setEntries] = useState<CandidateSlotEntry[]>([]);
+  const [activeSlot, setActiveSlot] = useState<number>(1);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [recoveryHint, setRecoveryHint] = useState<string | null>(null);
-  const [trip, setTrip] = useState<TripResult | null>(null);
 
-  // Load presets + optional ?load_trip=ID from community library
   useEffect(() => {
     fetch("/api/py/presets")
       .then((res) => res.json())
       .then((data) => {
         if (data?.showcase_cities?.length) setShowcaseCities(data.showcase_cities);
-        if (data?.interests?.length) setInterestOptions(data.interests);
+        if (data?.business_options?.length) setBusinessOptions(data.business_options);
       })
       .catch(() => {});
 
-    const loadId = searchParams.get("load_trip");
+    const loadId = searchParams.get("load_site");
     if (loadId) {
       setLoading(true);
-      fetch(`/api/py/trips/${loadId}`)
+      fetch(`/api/py/sites/${loadId}`)
         .then((res) => res.json())
         .then((data) => {
-          if (data?.ok && data?.trip?.trip_data) {
-            const loaded: TripResult = {
-              trip_id: data.trip.id,
-              is_public: data.trip.is_public,
-              ...data.trip.trip_data,
+          if (data?.ok && data?.site?.analysis_data) {
+            const loaded: SiteAnalysisResult = {
+              site_id: data.site.id,
+              is_public: data.site.is_public,
+              ...data.site.analysis_data,
             };
-            setTrip(loaded);
-            setDestination(loaded.city);
-            setDays(loaded.days);
+            setEntries([{ slot: 1, result: loaded }]);
+            setActiveSlot(1);
+            setCity(loaded.city);
+            setBusinessType(loaded.business_type);
           }
         })
         .catch(() => {})
         .finally(() => setLoading(false));
     } else {
-      // Load starter Jaipur route immediately so first-time visitors see live 3D buildings right away
       fetch("/api/py/library?limit=1")
         .then((res) => res.json())
         .then((data) => {
           const first = data?.items?.[0];
-          if (first?.trip_data) {
-            setTrip({
-              trip_id: first.id,
-              is_public: true,
-              ...first.trip_data,
-            });
+          if (first?.analysis_data) {
+            setEntries([
+              {
+                slot: 1,
+                result: { site_id: first.id, is_public: true, ...first.analysis_data },
+              },
+            ]);
+            setActiveSlot(1);
           }
         })
         .catch(() => {});
     }
   }, [searchParams]);
 
-  const toggleInterest = (interest: string) => {
-    setSelectedInterests((prev) => {
-      if (prev.includes(interest)) {
-        return prev.length > 1 ? prev.filter((item) => item !== interest) : prev;
-      }
-      return prev.length >= 4 ? [...prev.slice(1), interest] : [...prev, interest];
-    });
-  };
-
-  const runExplore = async (opts?: {
-    city?: string;
-    tripDays?: number;
-    interests?: string[];
-  }) => {
-    const targetCity = (opts?.city ?? destination).trim();
-    const targetDays = opts?.tripDays ?? days;
-    const targetInterests = opts?.interests ?? selectedInterests;
-
-    if (!targetCity) {
-      setErrorMsg("Enter a destination city to generate a 3D city flow.");
-      return;
-    }
-
-    setLoading(true);
-    setErrorMsg(null);
-    setRecoveryHint(null);
-    try {
-      const res = await fetch("/api/py/explore", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          destination: targetCity,
-          days: targetDays,
-          interests: targetInterests,
-          pace,
-          user_id: user?.id ?? null,
-          publish: false,
-        }),
-      });
-      const rawText = await res.text();
-      let json: Record<string, unknown> = {};
+  const runAnalysis = useCallback(
+    async (opts: {
+      targetCity: string;
+      targetBusiness: string;
+      lat?: number;
+      lng?: number;
+      slot: number;
+      label?: string;
+    }) => {
+      setLoading(true);
+      setErrorMsg(null);
       try {
-        json = JSON.parse(rawText) as Record<string, unknown>;
-      } catch {
-        setErrorMsg("The planner timed out on first request — click Explore City in 3D again (city data is cached).");
-        return;
+        const res = await fetch("/api/py/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            city: opts.targetCity.trim(),
+            business_type: opts.targetBusiness,
+            latitude: opts.lat ?? null,
+            longitude: opts.lng ?? null,
+            label: opts.label || "",
+            user_id: user?.id ?? null,
+          }),
+        });
+        const raw = await res.text();
+        let json: Record<string, unknown> = {};
+        try {
+          json = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          setErrorMsg("Server timed out on first cold request — tap once more.");
+          return;
+        }
+        if (!res.ok || !json.ok) {
+          setErrorMsg(String(json?.message || json?.detail || "Could not analyze site."));
+          return;
+        }
+        const analyzed = json as unknown as SiteAnalysisResult;
+        setEntries((prev) => {
+          const filtered = prev.filter((e) => e.slot !== opts.slot);
+          return [...filtered, { slot: opts.slot, result: analyzed }].sort((a, b) => a.slot - b.slot);
+        });
+        setActiveSlot(opts.slot);
+        setCity(analyzed.city);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "Network error during LangGraph analysis.");
+      } finally {
+        setLoading(false);
       }
-      if (!res.ok || !json.ok) {
-        setErrorMsg(
-          String(json?.message || json?.detail || "Could not build 3D city route.")
-        );
-        if (json?.recovery_hint) setRecoveryHint(String(json.recovery_hint));
-        return;
-      }
-      setTrip(json as unknown as TripResult);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Network error during MCP planning.");
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [user?.id]
+  );
 
-  const handlePresetClick = (preset: ShowcaseCity) => {
-    setDestination(preset.city);
-    setDays(preset.days);
-    setSelectedInterests(preset.interests);
-    void runExplore({
-      city: preset.city,
-      tripDays: preset.days,
-      interests: preset.interests,
-    });
-  };
+  const activeEntry = entries.find((e) => e.slot === activeSlot) || entries[0];
 
   return (
     <div className="min-h-screen bg-[#060b16] text-slate-100">
-      {/* Top Navbar */}
+      {/* Header */}
       <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#060b16]/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <Link href="/" className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-sky-500 text-sm font-black text-slate-950">
               FL
             </div>
             <div>
-              <div className="text-sm font-bold tracking-tight text-white">FlowLens AI</div>
-              <div className="text-[11px] text-slate-400">3D Visual Travel Lens · MCP</div>
+              <div className="text-sm font-bold tracking-tight text-white">FlowLens UrbanTwin</div>
+              <div className="text-[11px] text-slate-400">
+                Geo-ML · pgvector RAG · LangGraph · MCP
+              </div>
             </div>
           </Link>
 
-          <nav className="flex items-center gap-2 sm:gap-3 text-xs font-medium">
+          <nav className="flex flex-wrap items-center gap-2 text-xs font-medium">
+            <Link
+              href="/mlops"
+              className="rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-sky-300 hover:bg-sky-500/20"
+            >
+              24/7 Watchdog & MLOps
+            </Link>
             <Link
               href="/library"
-              className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-slate-200 transition hover:border-slate-700"
+              className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-slate-200 hover:border-slate-700"
             >
-              3D Community Routes
+              Community Sites
             </Link>
             <Link
               href="/privacy"
@@ -241,7 +236,7 @@ function HomePlannerInner() {
               type="button"
               disabled={connecting}
               onClick={() => void connectPi()}
-              className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 font-semibold text-amber-300 transition hover:bg-amber-500/25"
+              className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 font-semibold text-amber-300 hover:bg-amber-500/25"
             >
               {user
                 ? `@${user.username}`
@@ -249,156 +244,197 @@ function HomePlannerInner() {
                 ? connecting
                   ? "Connecting..."
                   : "Connect Pi"
-                : "Testnet Preview"}
+                : "Instant Workspace"}
             </button>
           </nav>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6">
-        {/* Hero & Zero-Friction Destination Form */}
-        <section className="rounded-3xl border border-slate-800 bg-gradient-to-b from-slate-900/90 to-slate-950/95 p-5 sm:p-8 shadow-2xl space-y-6">
-          <div className="max-w-3xl space-y-2.5">
-            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
-              <span>Autonomous Gemini + MCP Travel Architect</span>
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+        {/* Control Hero: Zero-Paste Site Feasibility Bar */}
+        <section className="rounded-3xl border border-slate-800 bg-gradient-to-b from-slate-900/90 to-slate-950/95 p-5 sm:p-7 shadow-2xl space-y-5">
+          <div className="max-w-3xl space-y-2">
+            <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
+              <span>Zero-Paste Map ML</span>
               <span>·</span>
-              <span>Live 3D Map + Real Photos</span>
+              <span>NumPy Ridge + Hybrid pgvector + LangGraph Critic</span>
             </div>
-            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
-              See any city&apos;s flow in <span className="text-emerald-400">interactive 3D</span>{" "}
-              before you go.
+            <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
+              Tap any city street to score <span className="text-emerald-400">business viability</span>{" "}
+              with live spatial ML.
             </h1>
-            <p className="text-sm text-slate-300">
-              Type a city or tap a showcase route. FlowLens runs real MCP tools for Open-Meteo geocoding & weather, Wikipedia photos, OpenStreetMap POIs, and deterministic spatial guardrails—then flies you stop-by-stop across 3D buildings.
+            <p className="text-xs sm:text-sm text-slate-300">
+              Pick a city & business model, then click up to 3 candidate intersections directly on the map. UrbanTwin scans live OpenStreetMap competitors & transit anchors, runs Ridge Regression + Hybrid pgvector RAG + LangGraph Critic loops, and tracks 24/7 Watchdog drift alerts.
             </p>
           </div>
 
-          {/* 1-Tap Showcase City Chips */}
-          <div className="space-y-2">
-            <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              1-Tap 3D Showcase Flows
-            </div>
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-              {showcaseCities.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handlePresetClick(preset)}
-                  className="group rounded-2xl border border-slate-800 bg-slate-950/85 p-3.5 text-left transition hover:border-emerald-400/60 hover:bg-slate-900 disabled:opacity-60"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-white group-hover:text-emerald-300">
-                      {preset.label}
-                    </span>
-                    <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-sky-300">
-                      {preset.badge}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-400 line-clamp-2">{preset.subtitle}</p>
-                </button>
-              ))}
-            </div>
+          {/* 1-Tap Showcase Hubs */}
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {showcaseCities.map((sc) => (
+              <button
+                key={sc.id}
+                type="button"
+                disabled={loading}
+                onClick={() => {
+                  setCity(sc.city);
+                  setBusinessType(sc.business_type);
+                  setCompareSlot(1);
+                  setEntries([]);
+                  void runAnalysis({
+                    targetCity: sc.city,
+                    targetBusiness: sc.business_type,
+                    lat: sc.latitude,
+                    lng: sc.longitude,
+                    slot: 1,
+                    label: sc.label,
+                  });
+                }}
+                className="group rounded-2xl border border-slate-800 bg-slate-950/90 p-3.5 text-left transition hover:border-emerald-400/60 disabled:opacity-60"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-white group-hover:text-emerald-300">
+                    {sc.label}
+                  </span>
+                  <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                    {sc.badge}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-400 line-clamp-2">{sc.subtitle}</p>
+              </button>
+            ))}
           </div>
 
-          {/* Custom City Explorer Form */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/90 p-4 sm:p-5 space-y-4">
-            <div className="grid gap-3 md:grid-cols-12">
-              <div className="md:col-span-6">
-                <label className="mb-1.5 block text-xs font-semibold text-slate-300">
-                  Destination City
-                </label>
-                <input
-                  type="text"
-                  value={destination}
-                  onChange={(e) => setDestination(e.target.value)}
-                  placeholder="e.g., Jaipur, Agra, Kyoto, Barcelona, Singapore..."
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
-                />
-              </div>
+          {/* City + Business + Pin Slot Controls */}
+          <div className="grid gap-3 rounded-2xl border border-slate-800 bg-slate-950/90 p-4 md:grid-cols-12 items-end">
+            <div className="md:col-span-4">
+              <label className="mb-1 block text-xs font-semibold text-slate-300">Target City</label>
+              <input
+                type="text"
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                placeholder="e.g., Jaipur, Pune, London, Austin..."
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
 
-              <div className="md:col-span-3">
-                <label className="mb-1.5 block text-xs font-semibold text-slate-300">
-                  Trip Length
-                </label>
-                <select
-                  value={days}
-                  onChange={(e) => setDays(Number(e.target.value))}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-white focus:border-emerald-400 focus:outline-none"
-                >
-                  {[1, 2, 3, 4, 5].map((d) => (
-                    <option key={d} value={d}>
-                      {d} {d === 1 ? "Day" : "Days"}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div className="md:col-span-3">
+              <label className="mb-1 block text-xs font-semibold text-slate-300">Business Type</label>
+              <select
+                value={businessType}
+                onChange={(e) => setBusinessType(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-white focus:border-emerald-400 focus:outline-none"
+              >
+                {businessOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-              <div className="md:col-span-3">
-                <label className="mb-1.5 block text-xs font-semibold text-slate-300">
-                  Travel Pace
-                </label>
-                <select
-                  value={pace}
-                  onChange={(e) => setPace(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-white focus:border-emerald-400 focus:outline-none"
-                >
-                  <option value="relaxed">Relaxed Flow</option>
-                  <option value="balanced">Balanced Highlights</option>
-                  <option value="packed">Full Explorer</option>
-                </select>
+            <div className="md:col-span-3">
+              <label className="mb-1 block text-xs font-semibold text-slate-300">
+                Active Map Pin Slot (Compare 3)
+              </label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[1, 2, 3].map((slot) => (
+                  <button
+                    key={slot}
+                    type="button"
+                    onClick={() => setCompareSlot(slot)}
+                    className={`rounded-xl py-2.5 text-xs font-bold transition ${
+                      compareSlot === slot
+                        ? "bg-emerald-400 text-slate-950"
+                        : "border border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
+                    }`}
+                  >
+                    Pin P{slot}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-slate-400">Lens Interests:</span>
-                {interestOptions.map((item) => {
-                  const active = selectedInterests.includes(item);
-                  return (
-                    <button
-                      key={item}
-                      type="button"
-                      onClick={() => toggleInterest(item)}
-                      className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                        active
-                          ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-200"
-                          : "border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500"
-                      }`}
-                    >
-                      {item}
-                    </button>
-                  );
-                })}
-              </div>
-
+            <div className="md:col-span-2">
               <button
                 type="button"
                 disabled={loading}
-                onClick={() => void runExplore()}
-                className="shrink-0 rounded-xl bg-gradient-to-r from-emerald-400 to-sky-400 px-6 py-3 text-sm font-bold text-slate-950 shadow-lg transition hover:brightness-110 disabled:opacity-60"
+                onClick={() =>
+                  void runAnalysis({
+                    targetCity: city,
+                    targetBusiness: businessType,
+                    slot: compareSlot,
+                  })
+                }
+                className="w-full rounded-xl bg-gradient-to-r from-emerald-400 to-sky-400 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-lg hover:brightness-110 disabled:opacity-60"
               >
-                {loading ? "Running MCP Agents..." : "Explore City in 3D"}
+                {loading ? "Scoring..." : "Scan City Center"}
               </button>
             </div>
           </div>
 
           {errorMsg && (
-            <div className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-sm text-rose-200">
-              <div className="font-semibold">{errorMsg}</div>
-              {recoveryHint && <div className="mt-1 text-xs text-rose-300">{recoveryHint}</div>}
+            <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-3 text-xs text-rose-200">
+              {errorMsg}
             </div>
           )}
         </section>
 
-        {/* Active 3D Trip Results */}
-        {loading && !trip && (
-          <div className="rounded-3xl border border-slate-800 bg-slate-900/60 p-10 text-center text-sm text-slate-300">
-            Resolving live city coordinates, Wikipedia photography, and Open-Meteo weather via MCP...
-          </div>
-        )}
+        {/* Interactive Split: Clickable Urban Map + Live ML/RAG/LangGraph Panel */}
+        <div className="grid gap-6 lg:grid-cols-12 items-start">
+          <div className="lg:col-span-5 lg:sticky lg:top-20 space-y-3">
+            <UrbanMap
+              cityName={activeEntry?.result.city || city}
+              center={{
+                latitude: activeEntry?.result.latitude ?? 26.9065,
+                longitude: activeEntry?.result.longitude ?? 75.8025,
+              }}
+              candidates={entries.map((e) => ({
+                slot: e.slot,
+                label: e.result.label,
+                latitude: e.result.latitude,
+                longitude: e.result.longitude,
+                score: e.result.ml_scoring.viability_score,
+              }))}
+              activeSlot={activeSlot}
+              nearbyPlaces={activeEntry?.result.spatial_metrics.nearby_places || []}
+              onMapClick={(lat, lng) => {
+                void runAnalysis({
+                  targetCity: activeEntry?.result.city || city,
+                  targetBusiness: businessType,
+                  lat,
+                  lng,
+                  slot: compareSlot,
+                  label: `${activeEntry?.result.city || city} Spot P${compareSlot}`,
+                });
+              }}
+              onSelectSlot={(slot) => {
+                setActiveSlot(slot);
+                setCompareSlot(slot);
+              }}
+            />
 
-        {trip && <TripResults trip={trip} />}
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5 text-xs text-slate-300">
+              <span className="font-bold text-emerald-300">Tip:</span> Select{" "}
+              <span className="font-semibold text-white">Pin P2</span> or{" "}
+              <span className="font-semibold text-white">Pin P3</span> above and click another street on the map to build a 3-site comparison matrix!
+            </div>
+          </div>
+
+          <div className="lg:col-span-7">
+            {loading && !activeEntry && (
+              <div className="rounded-3xl border border-slate-800 bg-slate-900/70 p-10 text-center text-sm text-slate-300">
+                Running OpenStreetMap scan, NumPy Ridge ML, Hybrid pgvector RAG & LangGraph Critic...
+              </div>
+            )}
+            {activeEntry && (
+              <SiteAnalysisPanel
+                activeEntry={activeEntry}
+                allEntries={entries}
+                onSelectSlot={(s) => setActiveSlot(s)}
+              />
+            )}
+          </div>
+        </div>
       </main>
     </div>
   );
@@ -409,11 +445,11 @@ export default function HomePage() {
     <Suspense
       fallback={
         <div className="min-h-screen bg-[#060b16] p-8 text-center text-sm text-slate-400">
-          Loading FlowLens 3D City Explorer...
+          Loading FlowLens UrbanTwin...
         </div>
       }
     >
-      <HomePlannerInner />
+      <UrbanTwinHomeInner />
     </Suspense>
   );
 }

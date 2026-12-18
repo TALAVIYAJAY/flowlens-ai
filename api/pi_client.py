@@ -12,7 +12,7 @@ PI_API_BASE = "https://api.minepi.com/v2"
 
 def get_pi_api_key() -> str:
     """Return the configured Pi Developer Server API key."""
-    return os.getenv("PI_API_KEY", "").strip()
+    return (os.getenv("PI_API_KEY") or os.getenv("PI_NETWORK_API_KEY") or "").strip()
 
 
 async def verify_pi_access_token(access_token: str) -> dict[str, Any]:
