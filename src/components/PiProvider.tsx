@@ -123,22 +123,30 @@ export function PiProvider({ children }: { children: React.ReactNode }) {
 
     setConnecting(true);
     try {
-      const auth = await Promise.race([
-        window.Pi.authenticate(["username", "payments"], (incomplete) => {
-          void recoverIncompletePayment(incomplete);
-        }),
-        new Promise<never>((_, reject) =>
-          setTimeout(
-            () =>
-              reject(
-                new Error(
-                  "Pi Sign-In timed out — open this URL inside Pi Browser or Pi Developer Sandbox."
-                )
-              ),
-            6000
-          )
-        ),
-      ]);
+      const inPiContext =
+        window.self !== window.top ||
+        /pibrowser/i.test(navigator.userAgent) ||
+        window.location.hostname.includes("pinet.com") ||
+        window.location.hostname.includes("minepi.com");
+      const authPromise = window.Pi.authenticate(["username", "payments"], (incomplete) => {
+        void recoverIncompletePayment(incomplete);
+      });
+      const auth = inPiContext
+        ? await authPromise
+        : await Promise.race([
+            authPromise,
+            new Promise<never>((_, reject) =>
+              setTimeout(
+                () =>
+                  reject(
+                    new Error(
+                      "Pi Sign-In timed out — open this URL inside Pi Browser or Pi Developer Sandbox."
+                    )
+                  ),
+                6000
+              )
+            ),
+          ]);
       const res = await fetch("/api/py/auth/pi", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
