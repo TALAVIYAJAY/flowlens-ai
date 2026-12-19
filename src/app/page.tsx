@@ -232,6 +232,12 @@ function UrbanTwinHomeInner() {
             >
               Privacy
             </Link>
+            <Link
+              href="/terms"
+              className="hidden sm:inline-flex rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-slate-400 hover:text-slate-200"
+            >
+              Terms
+            </Link>
             <button
               type="button"
               disabled={connecting}

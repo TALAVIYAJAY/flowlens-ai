@@ -27,6 +27,17 @@ export default function PrivacyPage() {
             Inside Pi Browser or Pi Sandbox, FlowLens verifies only your public Pi UID and username via official Pi Platform API v2 (`https://api.minepi.com/v2/me`) to store workspaces, Watchdog monitors, and Testnet/Mainnet Pro Pack settlements.
           </p>
         </section>
+
+        <section className="space-y-2 text-sm leading-relaxed text-slate-300">
+          <h2 className="text-base font-bold text-white">3. Third-Party Data Sources &amp; Retention</h2>
+          <p>
+            Spatial queries use public OpenStreetMap/Photon POI data and Open-Meteo weather forecasts. We never request or store your Pi wallet passphrase or private keys. See our{" "}
+            <Link href="/terms" className="text-sky-300 underline hover:text-sky-200">
+              Terms of Service
+            </Link>{" "}
+            for usage guidelines.
+          </p>
+        </section>
       </div>
     </main>
   );
