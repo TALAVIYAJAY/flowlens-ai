@@ -406,7 +406,9 @@ export default function SiteAnalysisPanel({
             {proUnlocked
               ? "Pro Bot Pack Unlocked (Pi)"
               : sdkLoaded
-              ? "Unlock Pro Pack (0.05 Test-Pi)"
+              ? process.env.NEXT_PUBLIC_PI_SANDBOX === "false"
+                ? "Unlock Pro Pack (0.05 Pi)"
+                : "Unlock Pro Pack (0.05 Test-Pi)"
               : "Pro Pack (0.05 Pi in Pi Browser)"}
           </button>
         </div>

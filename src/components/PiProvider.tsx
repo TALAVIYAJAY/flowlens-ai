@@ -180,8 +180,10 @@ export function PiProvider({ children }: { children: React.ReactNode }) {
     onSuccess: () => void,
     onMessage: (msg: string) => void
   ) => {
+    const isMainnet = process.env.NEXT_PUBLIC_PI_SANDBOX === "false";
+    const unit = isMainnet ? "Pi" : "Test-Pi";
     if (typeof window === "undefined" || !window.Pi) {
-      onMessage("Open inside Pi Browser or Pi Sandbox to pay 0.05 Test-Pi.");
+      onMessage(`Open inside Pi Browser or Pi Sandbox to pay 0.05 ${unit}.`);
       return;
     }
 
@@ -189,7 +191,7 @@ export function PiProvider({ children }: { children: React.ReactNode }) {
     if (!activeUser) {
       activeUser = await connectPi();
       if (!activeUser) {
-        onMessage("Sign in with Pi first to initiate Testnet Pi payment.");
+        onMessage(`Sign in with Pi first to initiate ${isMainnet ? "Pi" : "Testnet Pi"} payment.`);
         return;
       }
     }
@@ -230,7 +232,7 @@ export function PiProvider({ children }: { children: React.ReactNode }) {
           });
           if (res.ok) {
             onSuccess();
-            onMessage("0.05 Test-Pi payment settled on-chain — Pro Comparison & Watchdog Pack unlocked!");
+            onMessage(`0.05 ${unit} payment settled on-chain — Pro Comparison & Watchdog Pack unlocked!`);
           } else {
             const err = await res.json();
             onMessage(err?.detail?.message || "Payment completion verification failed.");
