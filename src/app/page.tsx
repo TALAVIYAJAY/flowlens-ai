@@ -202,18 +202,26 @@ function UrbanTwinHomeInner() {
       <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#060b16]/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-sky-500 text-sm font-black text-slate-950">
-              FL
-            </div>
+            <img
+              src="/icon.png"
+              alt="FlowLens UrbanTwin"
+              className="h-9 w-9 rounded-xl border border-slate-800 object-cover"
+            />
             <div>
               <div className="text-sm font-bold tracking-tight text-white">FlowLens UrbanTwin</div>
               <div className="text-[11px] text-slate-400">
-                Geo-ML · pgvector RAG · LangGraph · MCP
+                Geo-ML · 3D Twin · pgvector · LangGraph · MCP
               </div>
             </div>
           </Link>
 
           <nav className="flex flex-wrap items-center gap-2 text-xs font-medium">
+            <Link
+              href={`/studio?city=${encodeURIComponent(activeEntry?.result.city || city)}&business=${encodeURIComponent(activeEntry?.result.business_type || businessType)}&score=${activeEntry?.result.ml_scoring.viability_score ?? 72}&saturation=${activeEntry?.result.ml_scoring.saturation_pct ?? 28}`}
+              className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 font-semibold text-emerald-300 hover:bg-emerald-500/25"
+            >
+              3D Space Twin
+            </Link>
             <Link
               href="/mlops"
               className="rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-sky-300 hover:bg-sky-500/20"

@@ -6,7 +6,8 @@ import { PiProvider } from "@/components/PiProvider";
 export const metadata: Metadata = {
   title: "FlowLens UrbanTwin — AI Micro-Location, ML & LangGraph MCP Studio",
   description:
-    "Tap any city street to score business viability with NumPy Ridge ML, Hybrid Neon pgvector RAG, LangGraph cyclic critics, 24/7 Watchdog sweeps, n8n workflows, and Pi Network.",
+    "Tap any city street to score business viability with NumPy Ridge ML, Hybrid Neon pgvector RAG, LangGraph cyclic critics, 3D Space Twin layouts, 24/7 Watchdog sweeps, n8n workflows, and Pi Network.",
+  icons: { icon: "/icon.png" },
 };
 
 export default function RootLayout({
