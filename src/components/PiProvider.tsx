@@ -45,6 +45,7 @@ type PiContextValue = {
   connecting: boolean;
   error: string | null;
   connectPi: () => Promise<PiUser | null>;
+  disconnectPi: () => void;
   payForProPack: (
     siteId: number,
     onSuccess: () => void,
@@ -58,6 +59,7 @@ const PiContext = createContext<PiContextValue>({
   connecting: false,
   error: null,
   connectPi: async () => null,
+  disconnectPi: () => {},
   payForProPack: async () => {},
 });
 
@@ -244,9 +246,19 @@ export function PiProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  const disconnectPi = () => {
+    setUser(null);
+    setError(null);
+    try {
+      sessionStorage.removeItem("flowlens_pi_user");
+    } catch {
+      // Ignore storage access failures.
+    }
+  };
+
   return (
     <PiContext.Provider
-      value={{ sdkLoaded, user, connecting, error, connectPi, payForProPack }}
+      value={{ sdkLoaded, user, connecting, error, connectPi, disconnectPi, payForProPack }}
     >
       {children}
     </PiContext.Provider>

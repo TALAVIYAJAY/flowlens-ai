@@ -81,7 +81,7 @@ const FALLBACK_BUSINESSES: BusinessOption[] = [
 
 function UrbanTwinHomeInner() {
   const searchParams = useSearchParams();
-  const { user, sdkLoaded, connecting, error: piError, connectPi } = usePi();
+  const { user, sdkLoaded, connecting, error: piError, connectPi, disconnectPi } = usePi();
 
   const [showcaseCities, setShowcaseCities] = useState<ShowcaseCity[]>(FALLBACK_SHOWCASE);
   const [businessOptions, setBusinessOptions] = useState<BusinessOption[]>(FALLBACK_BUSINESSES);
@@ -246,20 +246,33 @@ function UrbanTwinHomeInner() {
             >
               Terms
             </Link>
-            <button
-              type="button"
-              disabled={connecting}
-              onClick={() => void connectPi()}
-              className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 font-semibold text-amber-300 hover:bg-amber-500/25"
-            >
-              {user
-                ? `@${user.username}`
-                : sdkLoaded
-                ? connecting
-                  ? "Connecting..."
-                  : "Connect Pi"
-                : "Instant Workspace"}
-            </button>
+            {user ? (
+              <div className="inline-flex items-center gap-1.5">
+                <span className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 font-semibold text-emerald-300">
+                  @{user.username}
+                </span>
+                <button
+                  type="button"
+                  onClick={disconnectPi}
+                  className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-2.5 py-2 font-semibold text-rose-300 hover:bg-rose-500/25"
+                >
+                  Sign out
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={connecting}
+                onClick={() => void connectPi()}
+                className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 font-semibold text-amber-300 hover:bg-amber-500/25"
+              >
+                {sdkLoaded
+                  ? connecting
+                    ? "Connecting..."
+                    : "Connect Pi"
+                  : "Instant Workspace"}
+              </button>
+            )}
           </nav>
         </div>
       </header>
