@@ -1,6 +1,8 @@
 # FlowLens UrbanTwin — AI Micro-Location, ML & LangGraph MCP Platform
 
-Live App: https://useflowlens.vercel.app
+- **Live App:** https://flowlens-urbantwin.vercel.app
+- **Pi Browser (Mainnet):** https://flowlensai5604.pinet.com
+- **Watch Demo (Loom):** https://www.loom.com/share/1021f7fdd5f94f238e9fcef0e0bf6107
 
 **FlowLens UrbanTwin** is an AI-powered micro-location & local business feasibility platform built for **Pi Network**, **Neon PostgreSQL (`pgvector`)**, **LangGraph**, **NumPy ML**, **MCP**, **MLOps**, and **n8n**.
 
