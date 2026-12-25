@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
@@ -32,6 +32,34 @@ type UrbanMapProps = {
 };
 
 type BasemapMode = "street" | "satellite" | "dark";
+type OverlayMode = "all" | "competitors" | "demand" | "heatmap";
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function makeCirclePolygon(lat: number, lon: number, radiusM: number, steps = 64) {
+  const coords: [number, number][] = [];
+  const earthR = 6378137;
+  const latRad = (lat * Math.PI) / 180;
+  for (let i = 0; i <= steps; i++) {
+    const angle = (i / steps) * Math.PI * 2;
+    const dx = Math.cos(angle) * radiusM;
+    const dy = Math.sin(angle) * radiusM;
+    const dLat = (dy / earthR) * (180 / Math.PI);
+    const dLon = (dx / (earthR * Math.cos(latRad))) * (180 / Math.PI);
+    coords.push([lon + dLon, lat + dLat]);
+  }
+  return {
+    type: "Feature" as const,
+    properties: { radiusM },
+    geometry: { type: "Polygon" as const, coordinates: [coords] },
+  };
+}
 
 function buildStyle(mode: BasemapMode): maplibregl.StyleSpecification {
   if (mode === "satellite") {
@@ -40,12 +68,16 @@ function buildStyle(mode: BasemapMode): maplibregl.StyleSpecification {
       sources: {
         sat: {
           type: "raster",
-          tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          ],
           tileSize: 256,
         },
         ref: {
           type: "raster",
-          tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"],
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+          ],
           tileSize: 256,
         },
       },
@@ -61,12 +93,16 @@ function buildStyle(mode: BasemapMode): maplibregl.StyleSpecification {
       sources: {
         dark: {
           type: "raster",
-          tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"],
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+          ],
           tileSize: 256,
         },
         ref: {
           type: "raster",
-          tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"],
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+          ],
           tileSize: 256,
         },
       },
@@ -81,7 +117,9 @@ function buildStyle(mode: BasemapMode): maplibregl.StyleSpecification {
     sources: {
       street: {
         type: "raster",
-        tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"],
+        tiles: [
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+        ],
         tileSize: 256,
       },
     },
@@ -101,12 +139,202 @@ export default function UrbanMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
+  const popupRef = useRef<maplibregl.Popup | null>(null);
   const onClickRef = useRef(onMapClick);
   onClickRef.current = onMapClick;
 
   const [mode, setMode] = useState<BasemapMode>("street");
+  const [overlay, setOverlay] = useState<OverlayMode>("all");
+  const [styleReady, setStyleReady] = useState(0);
   const [mapError, setMapError] = useState<string | null>(null);
 
+  const syncOverlays = useCallback(
+    (map: maplibregl.Map) => {
+      const beforeLabelId = map.getLayer("sat-ref")
+        ? "sat-ref"
+        : map.getLayer("dark-ref")
+        ? "dark-ref"
+        : undefined;
+
+      const activeCand =
+        candidates.find((c) => c.slot === activeSlot) ||
+        candidates[0] || {
+          slot: 1,
+          label: cityName,
+          latitude: center.latitude,
+          longitude: center.longitude,
+          score: 0,
+        };
+
+      // 1. Catchment rings (1.2km outer + 500m core walk zone)
+      const catchGeoJson: GeoJSON.FeatureCollection = {
+        type: "FeatureCollection",
+        features: [
+          makeCirclePolygon(activeCand.latitude, activeCand.longitude, 1200),
+          makeCirclePolygon(activeCand.latitude, activeCand.longitude, 500),
+        ],
+      };
+
+      const catchSrc = map.getSource("fl-catchment") as maplibregl.GeoJSONSource | undefined;
+      if (catchSrc) {
+        catchSrc.setData(catchGeoJson);
+      } else {
+        map.addSource("fl-catchment", { type: "geojson", data: catchGeoJson });
+        map.addLayer(
+          {
+            id: "fl-catchment-fill",
+            type: "fill",
+            source: "fl-catchment",
+            paint: {
+              "fill-color": [
+                "case",
+                ["==", ["get", "radiusM"], 500],
+                "#10b981",
+                "#38bdf8",
+              ],
+              "fill-opacity": [
+                "case",
+                ["==", ["get", "radiusM"], 500],
+                0.08,
+                0.045,
+              ],
+            },
+          },
+          beforeLabelId
+        );
+        map.addLayer(
+          {
+            id: "fl-catchment-line",
+            type: "line",
+            source: "fl-catchment",
+            paint: {
+              "line-color": [
+                "case",
+                ["==", ["get", "radiusM"], 500],
+                "#10b981",
+                "#38bdf8",
+              ],
+              "line-width": 1.6,
+              "line-opacity": 0.72,
+              "line-dasharray": [3, 2],
+            },
+          },
+          beforeLabelId
+        );
+      }
+
+      // 2. Heatmap wash (competitors warm amber, demand anchors cool cyan)
+      const heatFeatures: GeoJSON.Feature[] = nearbyPlaces.map((np) => ({
+        type: "Feature",
+        properties: {
+          weight: np.role === "competitor" ? 0.95 : 0.75,
+        },
+        geometry: {
+          type: "Point",
+          coordinates: [np.longitude, np.latitude],
+        },
+      }));
+      const heatData: GeoJSON.FeatureCollection = {
+        type: "FeatureCollection",
+        features: heatFeatures,
+      };
+      const heatSrc = map.getSource("fl-poi-heat") as maplibregl.GeoJSONSource | undefined;
+      if (heatSrc) {
+        heatSrc.setData(heatData);
+      } else {
+        map.addSource("fl-poi-heat", { type: "geojson", data: heatData });
+        map.addLayer(
+          {
+            id: "fl-poi-heat-layer",
+            type: "heatmap",
+            source: "fl-poi-heat",
+            paint: {
+              "heatmap-weight": ["get", "weight"],
+              "heatmap-intensity": 1.1,
+              "heatmap-radius": 38,
+              "heatmap-opacity": 0.55,
+              "heatmap-color": [
+                "interpolate",
+                ["linear"],
+                ["heatmap-density"],
+                0,
+                "rgba(15, 23, 42, 0)",
+                0.25,
+                "rgba(56, 189, 248, 0.35)",
+                0.55,
+                "rgba(16, 185, 129, 0.5)",
+                0.8,
+                "rgba(245, 158, 11, 0.65)",
+                1,
+                "rgba(244, 63, 94, 0.78)",
+              ],
+            },
+          },
+          beforeLabelId
+        );
+      }
+      if (map.getLayer("fl-poi-heat-layer")) {
+        map.setLayoutProperty(
+          "fl-poi-heat-layer",
+          "visibility",
+          overlay === "heatmap" || overlay === "all" ? "visible" : "none"
+        );
+        map.setPaintProperty(
+          "fl-poi-heat-layer",
+          "heatmap-opacity",
+          overlay === "heatmap" ? 0.72 : 0.32
+        );
+      }
+
+      // 3. Nearest-competitor dashed distance line
+      const competitors = nearbyPlaces
+        .filter((p) => p.role === "competitor")
+        .sort((a, b) => a.distance_m - b.distance_m);
+      const nearest = competitors[0];
+      const lineData: GeoJSON.FeatureCollection = {
+        type: "FeatureCollection",
+        features:
+          nearest && overlay !== "demand"
+            ? [
+                {
+                  type: "Feature",
+                  properties: { dist: nearest.distance_m },
+                  geometry: {
+                    type: "LineString",
+                    coordinates: [
+                      [activeCand.longitude, activeCand.latitude],
+                      [nearest.longitude, nearest.latitude],
+                    ],
+                  },
+                },
+              ]
+            : [],
+      };
+      const lineSrc = map.getSource("fl-nearest-line") as maplibregl.GeoJSONSource | undefined;
+      if (lineSrc) {
+        lineSrc.setData(lineData);
+      } else {
+        map.addSource("fl-nearest-line", { type: "geojson", data: lineData });
+        map.addLayer(
+          {
+            id: "fl-nearest-line-layer",
+            type: "line",
+            source: "fl-nearest-line",
+            paint: {
+              "line-color": "#f59e0b",
+              "line-width": 2.4,
+              "line-dasharray": [2, 2],
+              "line-opacity": 0.92,
+            },
+          },
+          beforeLabelId
+        );
+      }
+    },
+    [candidates, activeSlot, cityName, center.latitude, center.longitude, nearbyPlaces, overlay]
+  );
+
+  // Initialize map once per basemap mode
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -120,12 +348,16 @@ export default function UrbanMap({
         style: buildStyle(mode),
         center: [center.longitude, center.latitude],
         zoom: 13.8,
-        pitch: 35,
+        pitch: 32,
         attributionControl: false,
       });
 
       map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+      map.on("load", () => {
+        setStyleReady((n) => n + 1);
+      });
       map.on("click", (ev: maplibregl.MapMouseEvent) => {
+        popupRef.current?.remove();
         onClickRef.current(ev.lngLat.lat, ev.lngLat.lng);
       });
       map.on("error", (ev: maplibregl.ErrorEvent) => {
@@ -140,6 +372,7 @@ export default function UrbanMap({
 
     mapRef.current = map;
     return () => {
+      popupRef.current?.remove();
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
       map.remove();
@@ -147,35 +380,110 @@ export default function UrbanMap({
     };
   }, [mode]);
 
+  // Smooth flyTo when city center changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     map.flyTo({ center: [center.longitude, center.latitude], zoom: 14.0, essential: true });
   }, [center.latitude, center.longitude]);
 
-  // Sync candidate markers + nearby competitors / demand anchors
+  // Sync layers, markers, hover/click popups, and nearest-rival midpoint pill
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    if (map.isStyleLoaded()) {
+      syncOverlays(map);
+    }
 
+    popupRef.current?.remove();
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
 
-    // Nearby competitors (amber) & demand anchors (sky)
-    nearbyPlaces.forEach((np) => {
-      const dot = document.createElement("div");
-      dot.title = `${np.name} (${np.role === "competitor" ? "Competitor" : "Demand Anchor"} · ${np.distance_m}m)`;
+    const visiblePlaces = nearbyPlaces.filter((np) => {
+      if (overlay === "competitors") return np.role === "competitor";
+      if (overlay === "demand") return np.role === "demand_anchor";
+      if (overlay === "heatmap") return false;
+      return true;
+    });
+
+    const showPopup = (np: NearbyPlacePin) => {
+      popupRef.current?.remove();
+      const roleLabel = np.role === "competitor" ? "Competitor" : "Demand Anchor";
+      const roleColor = np.role === "competitor" ? "#fbbf24" : "#38bdf8";
+      const html = `
+        <div style="background:#0b1120;color:#e2e8f0;padding:8px 10px;border-radius:10px;border:1px solid #334155;font-size:11px;line-height:1.35;min-width:155px;box-shadow:0 8px 24px rgba(0,0,0,0.5);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px;">
+            <span style="font-weight:700;color:${roleColor};text-transform:uppercase;font-size:9px;letter-spacing:0.05em;">${roleLabel}</span>
+            <span style="color:#94a3b8;font-weight:600;">${Math.round(np.distance_m)} m</span>
+          </div>
+          <div style="font-weight:700;color:#ffffff;">${escapeHtml(np.name)}</div>
+          <div style="color:#94a3b8;text-transform:capitalize;margin-top:1px;">${escapeHtml(np.kind.replace(/_/g, " "))}</div>
+        </div>
+      `;
+      popupRef.current = new maplibregl.Popup({
+        closeButton: false,
+        closeOnClick: false,
+        offset: 12,
+        className: "fl-clean-popup",
+      })
+        .setLngLat([np.longitude, np.latitude])
+        .setHTML(html)
+        .addTo(map);
+    };
+
+    visiblePlaces.forEach((np) => {
+      const dot = document.createElement("button");
+      dot.type = "button";
       dot.style.width = "14px";
       dot.style.height = "14px";
       dot.style.borderRadius = "9999px";
       dot.style.border = "2px solid #ffffff";
+      dot.style.cursor = "pointer";
+      dot.style.transition = "transform 120ms ease";
       dot.style.backgroundColor = np.role === "competitor" ? "#f59e0b" : "#38bdf8";
-      dot.style.boxShadow = "0 2px 6px rgba(0,0,0,0.45)";
+      dot.style.boxShadow = "0 2px 8px rgba(0,0,0,0.5)";
+      dot.onmouseenter = () => {
+        dot.style.transform = "scale(1.35)";
+        showPopup(np);
+      };
+      dot.onmouseleave = () => {
+        dot.style.transform = "scale(1)";
+        popupRef.current?.remove();
+      };
+      dot.onclick = (e) => {
+        e.stopPropagation();
+        showPopup(np);
+      };
       const marker = new maplibregl.Marker({ element: dot })
         .setLngLat([np.longitude, np.latitude])
         .addTo(map);
       markersRef.current.push(marker);
     });
+
+    // Nearest-rival distance pill at midpoint
+    const activeCand = candidates.find((c) => c.slot === activeSlot);
+    const nearest = nearbyPlaces
+      .filter((p) => p.role === "competitor")
+      .sort((a, b) => a.distance_m - b.distance_m)[0];
+    if (activeCand && nearest && overlay !== "demand") {
+      const pill = document.createElement("div");
+      pill.textContent = `${Math.round(nearest.distance_m)} m rival`;
+      pill.style.background = "rgba(15,23,42,0.92)";
+      pill.style.color = "#fcd34d";
+      pill.style.border = "1px solid rgba(245,158,11,0.55)";
+      pill.style.borderRadius = "9999px";
+      pill.style.padding = "2px 7px";
+      pill.style.fontSize = "10px";
+      pill.style.fontWeight = "700";
+      pill.style.pointerEvents = "none";
+      pill.style.boxShadow = "0 4px 12px rgba(0,0,0,0.45)";
+      const midLng = (activeCand.longitude + nearest.longitude) / 2;
+      const midLat = (activeCand.latitude + nearest.latitude) / 2;
+      const pillMarker = new maplibregl.Marker({ element: pill })
+        .setLngLat([midLng, midLat])
+        .addTo(map);
+      markersRef.current.push(pillMarker);
+    }
 
     // Candidate target pins (P1, P2, P3)
     candidates.forEach((cand) => {
@@ -184,8 +492,8 @@ export default function UrbanMap({
       btn.type = "button";
       btn.textContent = `P${cand.slot}`;
       btn.title = `${cand.label} · Score ${cand.score}/100`;
-      btn.style.width = isActive ? "38px" : "32px";
-      btn.style.height = isActive ? "38px" : "32px";
+      btn.style.width = isActive ? "40px" : "32px";
+      btn.style.height = isActive ? "40px" : "32px";
       btn.style.borderRadius = "9999px";
       btn.style.fontWeight = "800";
       btn.style.fontSize = "12px";
@@ -205,52 +513,96 @@ export default function UrbanMap({
         .addTo(map);
       markersRef.current.push(marker);
     });
+  }, [candidates, activeSlot, nearbyPlaces, overlay, styleReady, syncOverlays, onSelectSlot]);
 
-    const activeCand = candidates.find((c) => c.slot === activeSlot);
-    if (activeCand) {
+  const handleFitAllPins = () => {
+    const map = mapRef.current;
+    if (!map || candidates.length === 0) return;
+    if (candidates.length === 1) {
       map.flyTo({
-        center: [activeCand.longitude, activeCand.latitude],
+        center: [candidates[0].longitude, candidates[0].latitude],
         zoom: 14.3,
-        pitch: 38,
-        duration: 950,
+        duration: 700,
       });
+      return;
     }
-  }, [candidates, activeSlot, nearbyPlaces, onSelectSlot]);
+    const bounds = new maplibregl.LngLatBounds();
+    candidates.forEach((c) => bounds.extend([c.longitude, c.latitude]));
+    map.fitBounds(bounds, { padding: 70, maxZoom: 15, duration: 750 });
+  };
 
   return (
-    <div className="relative h-[430px] sm:h-[520px] w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-950 shadow-2xl">
+    <div className="relative h-[450px] sm:h-[530px] w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-950 shadow-2xl">
+      <style>{`.fl-clean-popup .maplibregl-popup-content{background:transparent;padding:0;box-shadow:none;} .fl-clean-popup .maplibregl-popup-tip{border-top-color:#334155 !important;border-bottom-color:#334155 !important;}`}</style>
       <div ref={containerRef} className="h-full w-full cursor-crosshair" />
 
+      {/* Top Controls */}
       <div className="pointer-events-none absolute left-3 right-3 top-3 flex flex-wrap items-center justify-between gap-2">
         <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-slate-700/90 bg-slate-950/90 px-3 py-1.5 text-xs text-slate-200 backdrop-blur">
           <span className="h-2 w-2 rounded-full bg-emerald-400" />
-          <span className="font-semibold">{cityName} · Tap any street to score</span>
+          <span className="font-semibold">{cityName} · Tap any street</span>
         </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            setMode((m) => (m === "street" ? "satellite" : m === "satellite" ? "dark" : "street"))
-          }
-          className="pointer-events-auto rounded-full border border-slate-700/90 bg-slate-950/90 px-3 py-1.5 text-xs font-semibold text-amber-300 backdrop-blur hover:border-amber-400"
-        >
-          {mode === "street" ? "Layer: Street" : mode === "satellite" ? "Layer: Satellite" : "Layer: Dark"}
-        </button>
+        <div className="pointer-events-auto flex items-center gap-1.5">
+          {candidates.length > 1 && (
+            <button
+              type="button"
+              onClick={handleFitAllPins}
+              className="rounded-full border border-emerald-500/40 bg-slate-950/90 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 backdrop-blur hover:border-emerald-400"
+            >
+              Fit All ({candidates.length})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              setMode((m) => (m === "street" ? "satellite" : m === "satellite" ? "dark" : "street"))
+            }
+            className="rounded-full border border-slate-700/90 bg-slate-950/90 px-3 py-1.5 text-[11px] font-semibold text-amber-300 backdrop-blur hover:border-amber-400"
+          >
+            {mode === "street" ? "Street" : mode === "satellite" ? "Satellite" : "Dark"}
+          </button>
+        </div>
       </div>
 
-      <div className="pointer-events-none absolute bottom-3 left-3 right-12">
-        <div className="pointer-events-auto inline-flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/90 px-3 py-1.5 text-[11px] text-slate-300 backdrop-blur">
+      {/* Bottom Filter Toggles + Legend */}
+      <div className="pointer-events-none absolute bottom-3 left-3 right-12 flex flex-col gap-1.5 items-start">
+        <div className="pointer-events-auto inline-flex flex-wrap items-center gap-1 rounded-full border border-slate-700/90 bg-slate-950/90 p-1 text-[10px] font-semibold backdrop-blur">
+          {(
+            [
+              { id: "all", label: "All" },
+              { id: "competitors", label: "Competitors" },
+              { id: "demand", label: "Demand" },
+              { id: "heatmap", label: "Heatmap" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setOverlay(item.id)}
+              className={`rounded-full px-2.5 py-1 transition ${
+                overlay === item.id
+                  ? "bg-emerald-400 text-slate-950"
+                  : "text-slate-300 hover:text-white"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="pointer-events-auto inline-flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/90 px-3 py-1 text-[10px] text-slate-300 backdrop-blur">
           <span>
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-400 mr-1" />
-            Target Pin
+            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400 mr-1" />
+            Pin / 500m
           </span>
           <span>
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-400 mr-1" />
-            Competitors
+            <span className="inline-block h-2 w-2 rounded-full bg-amber-400 mr-1" />
+            Rivals
           </span>
           <span>
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-sky-400 mr-1" />
-            Demand Anchors
+            <span className="inline-block h-2 w-2 rounded-full bg-sky-400 mr-1" />
+            Demand / 1.2km
           </span>
         </div>
       </div>
