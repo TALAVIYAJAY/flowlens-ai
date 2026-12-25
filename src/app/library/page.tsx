@@ -21,6 +21,7 @@ type LibrarySiteItem = {
 
 export default function CommunitySitesPage() {
   const [items, setItems] = useState<LibrarySiteItem[]>([]);
+  const [leaderboard, setLeaderboard] = useState<LibrarySiteItem[]>([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [upvotingId, setUpvotingId] = useState<number | null>(null);
@@ -28,9 +29,12 @@ export default function CommunitySitesPage() {
   const loadLibrary = async (q = "") => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/py/library?q=${encodeURIComponent(q)}&limit=18`);
-      const json = await res.json();
-      if (json?.ok) setItems(json.items || []);
+      const [libRes, lbRes] = await Promise.all([
+        fetch(`/api/py/library?q=${encodeURIComponent(q)}&limit=18`).then((r) => r.json()),
+        fetch("/api/py/demand-leaderboard?limit=4").then((r) => r.json()),
+      ]);
+      if (libRes?.ok) setItems(libRes.items || []);
+      if (lbRes?.ok) setLeaderboard(lbRes.items || []);
     } finally {
       setLoading(false);
     }
@@ -66,9 +70,11 @@ export default function CommunitySitesPage() {
       <header className="border-b border-slate-800/80 bg-[#060b16]/90">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
           <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-sky-500 text-sm font-black text-slate-950">
-              FL
-            </div>
+            <img
+              src="/icon.png"
+              alt="FlowLens UrbanTwin"
+              className="h-9 w-9 rounded-xl border border-slate-800 object-cover"
+            />
             <div>
               <div className="text-sm font-bold text-white">FlowLens UrbanTwin</div>
               <div className="text-[11px] text-slate-400">Community Site Feasibility Library</div>
@@ -85,6 +91,38 @@ export default function CommunitySitesPage() {
       </header>
 
       <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
+        {leaderboard.length > 0 && (
+          <section className="rounded-3xl border border-amber-500/35 bg-gradient-to-r from-amber-950/30 via-slate-900/90 to-emerald-950/25 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-amber-300">
+                Top Pioneer Demand Leaderboard
+              </h2>
+              <span className="text-[11px] text-slate-400">
+                Most-requested Pi business spots
+              </span>
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {leaderboard.map((spot, idx) => (
+                <div
+                  key={spot.id}
+                  className="rounded-2xl border border-slate-800 bg-slate-950/90 p-3 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-black text-amber-300">#{idx + 1}</span>
+                    <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                      {spot.viability_score}/100
+                    </span>
+                  </div>
+                  <div className="text-xs font-bold text-white truncate">{spot.label}</div>
+                  <div className="text-[11px] text-slate-400">
+                    {spot.city} · {spot.upvotes || 0} demand vote{(spot.upvotes || 0) === 1 ? "" : "s"}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-white">

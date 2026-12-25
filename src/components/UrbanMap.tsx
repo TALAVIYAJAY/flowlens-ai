@@ -34,6 +34,17 @@ type UrbanMapProps = {
 type BasemapMode = "street" | "satellite" | "dark";
 type OverlayMode = "all" | "competitors" | "demand" | "heatmap";
 
+function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
@@ -145,8 +156,53 @@ export default function UrbanMap({
 
   const [mode, setMode] = useState<BasemapMode>("street");
   const [overlay, setOverlay] = useState<OverlayMode>("all");
+  const [showWalkIso, setShowWalkIso] = useState(false);
+  const [isoGeoJson, setIsoGeoJson] = useState<GeoJSON.FeatureCollection | null>(null);
   const [styleReady, setStyleReady] = useState(0);
   const [mapError, setMapError] = useState<string | null>(null);
+
+  // Cannibalization detection when two pinned sites are < 900m apart
+  const cannibalWarning = (() => {
+    if (candidates.length < 2) return null;
+    for (let i = 0; i < candidates.length; i++) {
+      for (let j = i + 1; j < candidates.length; j++) {
+        const d = haversineMeters(
+          candidates[i].latitude,
+          candidates[i].longitude,
+          candidates[j].latitude,
+          candidates[j].longitude
+        );
+        if (d < 900) {
+          const overlapPct = Math.min(92, Math.max(15, Math.round((1 - d / 900) * 100)));
+          return `Overlap warning: P${candidates[i].slot} & P${candidates[j].slot} are ${Math.round(d)}m apart (~${overlapPct}% cannibalization)`;
+        }
+      }
+    }
+    return null;
+  })();
+
+  // Fetch real OSRM street-network 5-min walk isochrone when toggled on
+  useEffect(() => {
+    if (!showWalkIso) {
+      setIsoGeoJson(null);
+      return;
+    }
+    const activeCand = candidates.find((c) => c.slot === activeSlot) || candidates[0];
+    const lat = activeCand?.latitude ?? center.latitude;
+    const lon = activeCand?.longitude ?? center.longitude;
+    let cancelled = false;
+    fetch(`/api/py/isochrone?lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}&minutes=5`)
+      .then((r) => r.json())
+      .then((json) => {
+        if (!cancelled && json?.ok && json?.polygon) {
+          setIsoGeoJson({ type: "FeatureCollection", features: [json.polygon] });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [showWalkIso, candidates, activeSlot, center.latitude, center.longitude]);
 
   const syncOverlays = useCallback(
     (map: maplibregl.Map) => {
@@ -330,8 +386,47 @@ export default function UrbanMap({
           beforeLabelId
         );
       }
+      if (map.getLayer("fl-nearest-line-layer")) {
+        // Keep layer cleanly ordered
+      }
+
+      // 4. OSRM real street-network walking isochrone polygon
+      const isoData: GeoJSON.FeatureCollection = isoGeoJson || {
+        type: "FeatureCollection",
+        features: [],
+      };
+      const isoSrc = map.getSource("fl-walk-iso") as maplibregl.GeoJSONSource | undefined;
+      if (isoSrc) {
+        isoSrc.setData(isoData);
+      } else {
+        map.addSource("fl-walk-iso", { type: "geojson", data: isoData });
+        map.addLayer(
+          {
+            id: "fl-walk-iso-fill",
+            type: "fill",
+            source: "fl-walk-iso",
+            paint: {
+              "fill-color": "#a855f7",
+              "fill-opacity": 0.2,
+            },
+          },
+          beforeLabelId
+        );
+        map.addLayer(
+          {
+            id: "fl-walk-iso-line",
+            type: "line",
+            source: "fl-walk-iso",
+            paint: {
+              "line-color": "#c084fc",
+              "line-width": 2.2,
+            },
+          },
+          beforeLabelId
+        );
+      }
     },
-    [candidates, activeSlot, cityName, center.latitude, center.longitude, nearbyPlaces, overlay]
+    [candidates, activeSlot, cityName, center.latitude, center.longitude, nearbyPlaces, overlay, isoGeoJson]
   );
 
   // Initialize map once per basemap mode
@@ -565,6 +660,15 @@ export default function UrbanMap({
         </div>
       </div>
 
+      {/* Cannibalization Overlap Warning */}
+      {cannibalWarning && (
+        <div className="pointer-events-none absolute left-3 right-3 top-14 flex justify-start">
+          <div className="rounded-full border border-amber-500/50 bg-amber-950/90 px-3 py-1 text-[10px] font-bold text-amber-200 shadow-lg backdrop-blur">
+            {cannibalWarning}
+          </div>
+        </div>
+      )}
+
       {/* Bottom Filter Toggles + Legend */}
       <div className="pointer-events-none absolute bottom-3 left-3 right-12 flex flex-col gap-1.5 items-start">
         <div className="pointer-events-auto inline-flex flex-wrap items-center gap-1 rounded-full border border-slate-700/90 bg-slate-950/90 p-1 text-[10px] font-semibold backdrop-blur">
@@ -589,6 +693,17 @@ export default function UrbanMap({
               {item.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setShowWalkIso((v) => !v)}
+            className={`rounded-full px-2.5 py-1 transition ${
+              showWalkIso
+                ? "bg-purple-400 text-slate-950"
+                : "text-purple-300 hover:text-white"
+            }`}
+          >
+            {showWalkIso ? "Walk 5m: ON" : "Walk 5m"}
+          </button>
         </div>
 
         <div className="pointer-events-auto inline-flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/90 px-3 py-1 text-[10px] text-slate-300 backdrop-blur">

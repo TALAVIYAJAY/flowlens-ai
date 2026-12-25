@@ -3,6 +3,8 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { usePi } from "@/components/PiProvider";
+import MonteCarloSimulator from "@/components/MonteCarloSimulator";
+import PitchDossierModal from "@/components/PitchDossierModal";
 
 export type FeatureContribution = {
   feature: string;
@@ -101,6 +103,40 @@ export default function SiteAnalysisPanel({
   const [monitorMsg, setMonitorMsg] = useState<string | null>(null);
   const [piMsg, setPiMsg] = useState<string | null>(null);
   const [proUnlocked, setProUnlocked] = useState(false);
+  const [showPitch, setShowPitch] = useState(false);
+  const [demandCount, setDemandCount] = useState<number>(0);
+  const [demanding, setDemanding] = useState(false);
+
+  const handleDemandVote = async () => {
+    if (!site.site_id) {
+      setPiMsg("Analyze with live DB persistence to vote demand on this street.");
+      return;
+    }
+    setDemanding(true);
+    try {
+      if (!published) {
+        await fetch(`/api/py/sites/${site.site_id}/publish`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: user?.id ?? null }),
+        });
+        setPublished(true);
+      }
+      const res = await fetch(`/api/py/sites/${site.site_id}/upvote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_id: user?.id ?? null }),
+      });
+      const json = await res.json();
+      if (json?.ok) {
+        const nextVotes = Number(json.upvotes ?? demandCount + 1);
+        setDemandCount(nextVotes);
+        setPiMsg(`Recorded! ${nextVotes} Pioneer demand vote(s) for ${site.label}.`);
+      }
+    } finally {
+      setDemanding(false);
+    }
+  };
 
   const handlePublish = async () => {
     if (!site.site_id) return;
@@ -394,7 +430,15 @@ export default function SiteAnalysisPanel({
           ))}
         </div>
 
-        {/* Action Toolbar: 3D Twin + Watchdog + Report + n8n + Publish + Pi Checkout */}
+        {/* Monte Carlo 1,000-Trial Risk Simulator */}
+        <MonteCarloSimulator
+          businessType={site.business_type}
+          viabilityScore={ml.viability_score}
+          saturationPct={ml.saturation_pct}
+          rainProbAvg={sp.rain_probability_avg ?? 15}
+        />
+
+        {/* Action Toolbar: 3D Twin + Watchdog + Demand + Pitch PDF + Report + n8n + Publish + Pi Checkout */}
         <div className="flex flex-wrap gap-2 pt-1">
           <Link
             href={`/studio?city=${encodeURIComponent(site.city)}&business=${encodeURIComponent(site.business_type)}&score=${ml.viability_score}&saturation=${ml.saturation_pct}&label=${encodeURIComponent(site.label)}`}
@@ -402,6 +446,25 @@ export default function SiteAnalysisPanel({
           >
             Design 3D Space Twin →
           </Link>
+          <button
+            type="button"
+            disabled={demanding}
+            onClick={() => void handleDemandVote()}
+            className="rounded-xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/25 disabled:opacity-50"
+          >
+            {demanding
+              ? "Voting..."
+              : demandCount > 0
+              ? `Demand Pi Here (${demandCount})`
+              : "Demand This Here (Pi)"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowPitch(true)}
+            className="rounded-xl border border-purple-500/45 bg-purple-500/15 px-3.5 py-2 text-xs font-bold text-purple-200 hover:bg-purple-500/25"
+          >
+            Investor Pitch PDF
+          </button>
           <button
             type="button"
             disabled={monitoring}
@@ -465,6 +528,8 @@ export default function SiteAnalysisPanel({
           </div>
         )}
       </div>
+
+      {showPitch && <PitchDossierModal site={site} onClose={() => setShowPitch(false)} />}
     </div>
   );
 }

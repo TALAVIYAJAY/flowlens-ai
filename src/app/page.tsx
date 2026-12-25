@@ -92,7 +92,47 @@ function UrbanTwinHomeInner() {
   const [entries, setEntries] = useState<CandidateSlotEntry[]>([]);
   const [activeSlot, setActiveSlot] = useState<number>(1);
   const [loading, setLoading] = useState(false);
+  const [optimizing, setOptimizing] = useState(false);
+  const [optimizerMsg, setOptimizerMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const runOptimizeTop3 = async () => {
+    setOptimizing(true);
+    setOptimizerMsg(null);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/py/optimize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          city: city.trim(),
+          business_type: businessType,
+          user_id: user?.id ?? null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.ok || !json?.sites?.length) {
+        setErrorMsg(String(json?.message || "Could not optimize city grid."));
+        return;
+      }
+      const nextEntries: CandidateSlotEntry[] = json.sites.slice(0, 3).map((s: SiteAnalysisResult & { slot?: number }, i: number) => ({
+        slot: s.slot ?? i + 1,
+        result: s,
+      }));
+      setEntries(nextEntries);
+      setActiveSlot(1);
+      setCompareSlot(1);
+      setCity(json.city || city);
+      const best = nextEntries[0]?.result;
+      setOptimizerMsg(
+        `Scanned ${json.evaluated_count} intersections in ${json.city} — pinned Top ${nextEntries.length} hotspots (#1: ${best?.label} at ${best?.ml_scoring.viability_score}/100).`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Network error running spatial optimizer.");
+    } finally {
+      setOptimizing(false);
+    }
+  };
 
   useEffect(() => {
     fetch("/api/py/presets")
@@ -381,10 +421,10 @@ function UrbanTwinHomeInner() {
               </div>
             </div>
 
-            <div className="md:col-span-2">
+            <div className="md:col-span-2 flex flex-col gap-1.5">
               <button
                 type="button"
-                disabled={loading}
+                disabled={loading || optimizing}
                 onClick={() =>
                   void runAnalysis({
                     targetCity: city,
@@ -392,12 +432,26 @@ function UrbanTwinHomeInner() {
                     slot: compareSlot,
                   })
                 }
-                className="w-full rounded-xl bg-gradient-to-r from-emerald-400 to-sky-400 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-lg hover:brightness-110 disabled:opacity-60"
+                className="w-full rounded-xl bg-gradient-to-r from-emerald-400 to-sky-400 px-3 py-2 text-xs font-bold text-slate-950 shadow-lg hover:brightness-110 disabled:opacity-60"
               >
                 {loading ? "Scoring..." : "Scan City Center"}
               </button>
+              <button
+                type="button"
+                disabled={loading || optimizing}
+                onClick={() => void runOptimizeTop3()}
+                className="w-full rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-2 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-60"
+              >
+                {optimizing ? "Scanning 6 zones..." : "Auto-Find Top 3"}
+              </button>
             </div>
           </div>
+
+          {optimizerMsg && (
+            <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3 text-xs text-emerald-200">
+              {optimizerMsg}
+            </div>
+          )}
 
           {piError && (
             <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-xs text-amber-200">
