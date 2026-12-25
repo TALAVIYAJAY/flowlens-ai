@@ -235,7 +235,8 @@ class OptimizeRequest(BaseModel):
 @app.post("/api/py/optimize")
 async def optimize_city_hotspots(req: OptimizeRequest) -> dict[str, Any]:
     """Autonomous Spatial Optimizer: sample 6 candidate intersections in parallel and return Top 3."""
-    geo = await geocode_city_async(req.city)
+    geo_obj = await geocode_city_async(req.city)
+    geo = geo_obj.model_dump() if hasattr(geo_obj, "model_dump") else dict(geo_obj)
     if not geo.get("ok"):
         return JSONResponse(status_code=400, content={"ok": False, "message": geo.get("message", "City not found.")})
 
@@ -256,15 +257,16 @@ async def optimize_city_hotspots(req: OptimizeRequest) -> dict[str, Any]:
 
     async def _eval_point(zone_name: str, lat: float, lon: float) -> dict[str, Any] | None:
         try:
-            sp = await scan_urban_site_async(
+            sp_obj = await scan_urban_site_async(
                 city_name=city_name,
                 business_type=req.business_type,
                 latitude=lat,
                 longitude=lon,
             )
+            sp = sp_obj.model_dump() if hasattr(sp_obj, "model_dump") else dict(sp_obj)
             if not sp.get("ok"):
                 return None
-            ml = score_site_viability_tool(
+            ml_obj = score_site_viability_tool(
                 business_type=req.business_type,
                 competitor_count=int(sp["competitor_count"]),
                 nearest_competitor_m=int(sp["nearest_competitor_m"]),
@@ -272,6 +274,7 @@ async def optimize_city_hotspots(req: OptimizeRequest) -> dict[str, Any]:
                 transit_count=int(sp["transit_count"]),
                 rain_probability_avg=float(sp["rain_probability_avg"]),
             )
+            ml = ml_obj.model_dump() if hasattr(ml_obj, "model_dump") else dict(ml_obj)
             rank_score = float(ml["viability_score"]) - float(ml["saturation_pct"]) * 0.22
             return {
                 "zone_name": zone_name,
