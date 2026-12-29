@@ -81,12 +81,32 @@ export default function CommunitySitesPage() {
             </div>
           </Link>
 
-          <Link
-            href="/"
-            className="rounded-xl bg-emerald-400 px-4 py-2 text-xs font-bold text-slate-950"
-          >
-            Open Map Studio
-          </Link>
+          <nav className="flex flex-wrap items-center gap-2 text-xs font-medium">
+            <Link
+              href="/"
+              className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-slate-200 hover:border-slate-700"
+            >
+              Map Studio
+            </Link>
+            <Link
+              href="/studio"
+              className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 font-semibold text-emerald-300 hover:bg-emerald-500/25"
+            >
+              3D Space Twin
+            </Link>
+            <Link
+              href="/mlops"
+              className="rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-sky-300 hover:bg-sky-500/20"
+            >
+              24/7 Watchdog &amp; MLOps
+            </Link>
+            <Link
+              href="/library"
+              className="rounded-xl bg-emerald-400 px-3 py-2 font-bold text-slate-950"
+            >
+              Community Sites
+            </Link>
+          </nav>
         </div>
       </header>
 

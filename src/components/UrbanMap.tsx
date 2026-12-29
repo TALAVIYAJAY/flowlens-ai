@@ -279,17 +279,27 @@ export default function UrbanMap({
         );
       }
 
-      // 2. Heatmap wash (competitors warm amber, demand anchors cool cyan)
-      const heatFeatures: GeoJSON.Feature[] = nearbyPlaces.map((np) => ({
-        type: "Feature",
-        properties: {
-          weight: np.role === "competitor" ? 0.95 : 0.75,
+      // 2. Heatmap wash (competitors warm amber/rose, demand anchors cool cyan/emerald)
+      const heatFeatures: GeoJSON.Feature[] = [
+        ...nearbyPlaces.map((np) => ({
+          type: "Feature" as const,
+          properties: {
+            weight: np.role === "competitor" ? 1.0 : 0.85,
+          },
+          geometry: {
+            type: "Point" as const,
+            coordinates: [np.longitude, np.latitude],
+          },
+        })),
+        {
+          type: "Feature" as const,
+          properties: { weight: 0.7 },
+          geometry: {
+            type: "Point" as const,
+            coordinates: [activeCand.longitude, activeCand.latitude],
+          },
         },
-        geometry: {
-          type: "Point",
-          coordinates: [np.longitude, np.latitude],
-        },
-      }));
+      ];
       const heatData: GeoJSON.FeatureCollection = {
         type: "FeatureCollection",
         features: heatFeatures,
@@ -306,23 +316,23 @@ export default function UrbanMap({
             source: "fl-poi-heat",
             paint: {
               "heatmap-weight": ["get", "weight"],
-              "heatmap-intensity": 1.1,
-              "heatmap-radius": 38,
-              "heatmap-opacity": 0.55,
+              "heatmap-intensity": 1.9,
+              "heatmap-radius": 62,
+              "heatmap-opacity": 0.85,
               "heatmap-color": [
                 "interpolate",
                 ["linear"],
                 ["heatmap-density"],
                 0,
                 "rgba(15, 23, 42, 0)",
-                0.25,
-                "rgba(56, 189, 248, 0.35)",
-                0.55,
-                "rgba(16, 185, 129, 0.5)",
-                0.8,
-                "rgba(245, 158, 11, 0.65)",
+                0.18,
+                "rgba(56, 189, 248, 0.48)",
+                0.42,
+                "rgba(16, 185, 129, 0.65)",
+                0.7,
+                "rgba(245, 158, 11, 0.8)",
                 1,
-                "rgba(244, 63, 94, 0.78)",
+                "rgba(244, 63, 94, 0.92)",
               ],
             },
           },
@@ -338,7 +348,7 @@ export default function UrbanMap({
         map.setPaintProperty(
           "fl-poi-heat-layer",
           "heatmap-opacity",
-          overlay === "heatmap" ? 0.72 : 0.32
+          overlay === "heatmap" ? 0.88 : 0.34
         );
       }
 
@@ -486,8 +496,12 @@ export default function UrbanMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (map.isStyleLoaded()) {
-      syncOverlays(map);
+    if (styleReady > 0 || map.isStyleLoaded()) {
+      try {
+        syncOverlays(map);
+      } catch {
+        // Style may still be initializing on first frame
+      }
     }
 
     popupRef.current?.remove();
@@ -626,8 +640,17 @@ export default function UrbanMap({
     map.fitBounds(bounds, { padding: 70, maxZoom: 15, duration: 750 });
   };
 
-  return (
-    <div className="relative h-[450px] sm:h-[530px] w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-950 shadow-2xl">
+    const competitorCount = nearbyPlaces.filter((np) => np.role === "competitor").length;
+    const demandCount = nearbyPlaces.filter((np) => np.role === "demand_anchor").length;
+    const emptyFilterNote =
+      overlay === "competitors" && competitorCount === 0
+        ? "0 competitors inside 1.2km"
+        : overlay === "demand" && demandCount === 0
+        ? "0 demand anchors inside 1.2km"
+        : null;
+
+    return (
+      <div className="relative h-[450px] sm:h-[530px] w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-950 shadow-2xl">
       <style>{`.fl-clean-popup .maplibregl-popup-content{background:transparent;padding:0;box-shadow:none;} .fl-clean-popup .maplibregl-popup-tip{border-top-color:#334155 !important;border-bottom-color:#334155 !important;}`}</style>
       <div ref={containerRef} className="h-full w-full cursor-crosshair" />
 
@@ -669,14 +692,23 @@ export default function UrbanMap({
         </div>
       )}
 
+      {/* Empty Filter Notice */}
+      {emptyFilterNote && (
+        <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+          <div className="rounded-full border border-slate-600 bg-slate-950/90 px-3.5 py-1.5 text-[11px] font-semibold text-slate-200 shadow-xl backdrop-blur">
+            {emptyFilterNote}
+          </div>
+        </div>
+      )}
+
       {/* Bottom Filter Toggles + Legend */}
       <div className="pointer-events-none absolute bottom-3 left-3 right-12 flex flex-col gap-1.5 items-start">
         <div className="pointer-events-auto inline-flex flex-wrap items-center gap-1 rounded-full border border-slate-700/90 bg-slate-950/90 p-1 text-[10px] font-semibold backdrop-blur">
           {(
             [
-              { id: "all", label: "All" },
-              { id: "competitors", label: "Competitors" },
-              { id: "demand", label: "Demand" },
+              { id: "all", label: `All (${nearbyPlaces.length})` },
+              { id: "competitors", label: `Competitors (${competitorCount})` },
+              { id: "demand", label: `Demand (${demandCount})` },
               { id: "heatmap", label: "Heatmap" },
             ] as const
           ).map((item) => (

@@ -113,10 +113,16 @@ function SpaceTwinStudioInner() {
               Map Studio
             </Link>
             <Link
+              href="/studio"
+              className="rounded-xl bg-emerald-400 px-3 py-2 font-bold text-slate-950"
+            >
+              3D Space Twin
+            </Link>
+            <Link
               href="/mlops"
               className="rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-sky-300 hover:bg-sky-500/20"
             >
-              Watchdog & MLOps
+              24/7 Watchdog &amp; MLOps
             </Link>
             <Link
               href="/library"
