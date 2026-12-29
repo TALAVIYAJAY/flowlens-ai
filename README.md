@@ -7,7 +7,7 @@
 - **Watchdog & MLOps Observatory:** https://flowlens-urbantwin.vercel.app/mlops
 - **Community Sites Library:** https://flowlens-urbantwin.vercel.app/library
 - **Pi Browser (Mainnet):** https://flowlensai5604.pinet.com
-- **Watch Demo (Loom):** https://www.loom.com/share/1021f7fdd5f94f238e9fcef0e0bf6107
+- **Watch Demo (Loom):** https://www.loom.com/share/5865f870fef6444597c7a3ca7910dd42
 - **Legal:** [Privacy Policy](https://flowlens-urbantwin.vercel.app/privacy) · [Terms of Service](https://flowlens-urbantwin.vercel.app/terms)
 
 **FlowLens UrbanTwin** is a zero-paste AI micro-location & business feasibility platform built with **Next.js 14**, **FastAPI**, **Neon PostgreSQL (`pgvector`)**, **LangGraph**, **NumPy ML**, **Three.js**, **Typed MCP JSON-RPC**, **MLOps Watchdog**, **n8n**, and **Pi Network SDK v2**.
