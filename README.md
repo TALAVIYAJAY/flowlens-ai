@@ -32,18 +32,9 @@ Users tap any city intersection on an interactive **MapLibre ESRI Street / Satel
 
 ---
 
-## LangGraph Cyclic Pipeline
+## System Architecture & LangGraph Cyclic Pipeline
 
-```mermaid
-flowchart LR
-  User["Tap Street or Auto-Find Top 3"] --> Spatial["spatial_collector\n(OSM + Weather + POIs)"]
-  Spatial --> ML["ml_site_scorer\n(NumPy Ridge + K-Means + PSI)"]
-  ML --> RAG["hybrid_pgvector_rag\n(Neon pgvector + BM25 RRF)"]
-  RAG --> Planner["strategy_planner\n(Gemini + Deterministic Fallback)"]
-  Planner --> Critic{"saturation_critic\n(Sat >= 70% & generic?)"}
-  Critic -->|Retry loopback| Planner
-  Critic -->|Verified| Out["Scorecard · Monte Carlo · Pitch PDF\n3D Space Twin · 24/7 Watchdog"]
-```
+![FlowLens UrbanTwin Architecture Flowchart](public/architecture_flowchart.png)
 
 ---
 
