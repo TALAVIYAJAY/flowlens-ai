@@ -1,4 +1,4 @@
-![FlowLens UrbanTwin Banner](public/banner.png)
+![FlowLens UrbanTwin](public/hero_overview.jpg)
 
 # FlowLens UrbanTwin — AI Micro-Location, 3D Space Twin & LangGraph MCP Platform
 
