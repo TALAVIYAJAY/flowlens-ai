@@ -36,6 +36,10 @@ Users tap any city intersection on an interactive **MapLibre ESRI Street / Satel
 
 ![FlowLens UrbanTwin Architecture Flowchart](public/architecture_flowchart.png)
 
+## Pi Network Auth / Payment Flow & Data Model
+
+![FlowLens UrbanTwin Data & Payment Flow](public/data_payment_flow.png)
+
 ---
 
 ## Routes
